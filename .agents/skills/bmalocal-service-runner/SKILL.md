@@ -86,3 +86,5 @@ Logs are located in [logs/](file:///d:/BMAAutoAccessories/venv/Lib/site-packages
   ```
 - **Database Connection Failure**:
   `mysql.connector.errors.DatabaseError: 2003: Can't connect to MySQL server` &rarr; Verify MySQL Windows service (`MySQL80`) is running.
+- **Too Many Connections (`DatabaseError: 1040: Too many connections`)**:
+  Because `start-local.ps1` sets `DOWNLINK_CAN_PERSIST="true"`, orphaned `python.exe` (`anvil_downlink_worker`) processes from an unclean shutdown can continue holding open pooled MySQL connections. Stop `anvil-app-server` (`java.exe`) and any lingering `anvil_downlink_worker` `python.exe` processes before restarting `start-local.ps1` (per-worker `_get_db_pool()` in [server_code/\_common.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/_common.py) is lazily initialized and capped at `<= 4` connections per worker).

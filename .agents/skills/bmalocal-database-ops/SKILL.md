@@ -31,18 +31,19 @@ cursor.execute(
 
 ## 2. Safe Connection Lifecycle & Pool Hygiene
 
-All database access must use the `db_cursor()` context manager from [server_code/BMALocal.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/BMALocal.py#L88-L102):
+All database access must use the `db_cursor()` context manager from [server_code/\_common.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/_common.py#L152-L165) (re-exported via [server_code/BMALocal.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/BMALocal.py)):
 
 ```python
-from server_code.BMALocal import db_cursor
+from ._common import db_cursor
 
 with db_cursor() as cursor:
-    cursor.execute("SELECT ID, ClientName FROM tbl_clientcontacts WHERE ID = %s", (client_id,))
+    cursor.execute("SELECT ID, Fullname FROM tbl_clientcontacts WHERE ID = %s", (client_id,))
     client = cursor.fetchone()
     # Transaction commits automatically on exit; rolls back on exception
 ```
 
-- **Connection Pool**: Backed by `mysql.connector.pooling.MySQLConnectionPool(pool_name="bma_pool", pool_size=5)`.
+- **Lazy Per-Worker Connection Pool (`_get_db_pool()`)**: Initialized lazily on first SQL query in [server_code/\_common.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/_common.py#L102-L139) with `pool_size` defaulting to `2` and capped at `<= 4` per `anvil_downlink_worker` process.
+- **Multi-Worker Connection Cap (Hard Rule)**: Because `start-local.ps1` sets `DOWNLINK_CAN_PERSIST="true"`, Anvil spawns one persistent OS worker process per concurrent RPC. **Never** initialize `MySQLConnectionPool` eagerly at module import time or raise per-worker `pool_size` above `4` (e.g., `16`), or `10+ workers × 16 connections` will exceed MySQL's `max_connections` (`151`) and crash with `DatabaseError: 1040: Too many connections`.
 - **Never hold connections open**: Perform DB operations promptly; never call network services (APIs, PDF generation) while holding a database cursor open.
 
 ---

@@ -57,16 +57,17 @@ Reference implementations: [ProgressTracker/\_\_init\_\_.py](file:///d:/BMAAutoA
 
 Whenever building or optimizing forms, modals, or multi-tab hubs, eliminate **all** click-time RPCs, synchronous Skulpt component construction, cache-miss race windows, and GPU paint bottlenecks:
 
-1. **Atomic Single-RPC Hydration (Eliminate Two-RPC Race Windows)**:
+1. **Atomic Single-RPC Hydration & Single-Flight Pre-Warming**:
    - When selecting an entity on a parent screen (e.g., selecting a Job Card in `ProgressTracker`), fetch **both** the parent summary and child modal payloads in **one atomic RPC** (e.g., `get_progress_tracker_data(job_id, include_modals=True)`).
-   - Never wait for RPC #1 to render the UI and then start RPC #2 in the background for button payloads — clicking a button while RPC #2 is in flight causes a cache miss and queues behind RPC #2.
-   - Where a search precedes dropdown selection (`btn_SearchCustomer_click`), **speculatively warm `result[0]`** in `setTimeout(..., 0)` while the user opens the dropdown.
+   - Never wait for RPC #1 to render the UI and then start RPC #2 in the background for button payloads — clicking a button while RPC #2 is in flight causes a cache miss and fires duplicate RPCs.
+   - Where a search precedes dropdown selection (`btn_SearchCustomer_click`), filter a lightweight 3-column cached index in RAM (`< 2 ms`) and **speculatively warm JSON data only for `result[0]`** in `setTimeout(..., 0)` (guarded by `_inflight_bundle_jobs`).
+   - Always use `ModCache.warm_cached(...)` / `ModCache.is_inflight(...)` (supporting multi-topic invalidation tuples like `topic=("jobcards", "contacts")`) for sidebar/button hover (`pointerenter` + `mousedown` + `touchstart`) and `form_show` warmers so re-entrant Skulpt suspensions never trigger duplicate RPC stampedes.
 
-2. **Idle Pre-Warming + Hover/Pointer Pre-Warming of Form Instances**:
+2. **Frame-Paced Selected-Only Form Pre-Warming + Hover Pre-Warming**:
    - Even with cached JSON data, constructing 35–60 Anvil components in Skulpt (`DatePicker`, `DataGrid`, `RepeatingPanel` row templates, `SignatureForm`) takes `150–400 ms` if run synchronously on `click`.
-   - **Staggered Idle Pre-Warm**: As soon as modal data arrives, pre-instantiate non-empty modal forms in detached DOM memory via `setTimeout(..., 0)` slices, ordered with the active workflow status's modal **first**. Defer nested second-level pre-warms (e.g., `JobCardForm(prewarm_edit=False)` only pre-warming `EditJobCard` on its `show` event).
+   - **Frame-Paced Idle Pre-Warm (`16 ms` slices, Selected Entity Only)**: Pre-instantiate non-empty modal forms **only for the 1 currently selected entity** (never across multiple unselected search results, which causes 18-form DOM thrashing and Chrome `[Violation] 'setTimeout' handler` freezes), spaced with `setTimeout(..., 16)` and guarded by `self._prewarm_seq += 1`, ordered with the active workflow status's modal **first**. Defer nested second-level pre-warms (e.g., `JobCardForm(prewarm_edit=False)` only pre-warming `EditJobCard` on its `show` event).
    - **Hover / Pointer-Down Pre-Warm**: Attach passive `pointerenter`, `mousedown`, and `touchstart` listeners on modal trigger buttons to immediately build that button's form (`80–250 ms` before `click` fires).
-   - **Read-Only Close Preservation**: Return `value="updated"` from `x-close-alert` **only** when data actually mutated (`value=False` on read-only close). On `False`, keep `_modals_cache` intact and immediately re-prewarm that single modal at `setTimeout(..., 0)`. On `"updated"`, atomically refresh via `refresh_selected_job_card(force_server=True)` — never clear `_modals_cache` without refilling it.
+   - **Read-Only Close Preservation**: Return `value="updated"` from `x-close-alert` **only** when data actually mutated (`value=False` on read-only close). On `False`, keep `_modals_cache` intact and re-prewarm that single modal at `setTimeout(..., 16)`. On `"updated"`, atomically refresh via `refresh_selected_job_card(force_server=True)` — never clear `_modals_cache` without refilling it.
 
 3. **In-Place Modal Swapping (Never Close + Re-open `alert()`)**:
    - Transitioning from one modal to another via `self.btn_Close_click()` followed by `alert(content=NextForm(...))` triggers two full modal transitions, tears down the backdrop, and **prematurely resumes the caller's post-`alert()` code**.
@@ -82,12 +83,12 @@ Whenever building or optimizing forms, modals, or multi-tab hubs, eliminate **al
      ```
 
 4. **Non-Destructive Realtime Refresh & Multi-Entity LRU Cache**:
-   - Maintain a bounded LRU cache (e.g., last 8 entities) mapping `entity_id -> {summary, modals, prewarmed_forms}`, selectively evicted by `entity_id` on `window.bmaRealtime` events, so switching back to a recent item takes `0 ms` and `0 RPCs`.
+   - Maintain a bounded LRU cache (e.g., last 8 entities) mapping `entity_id -> {tracker, modals, prewarmed}`, selectively evicted by `entity_id` on `window.bmaRealtime` events, so switching back to a recent item takes `0 ms` and `0 RPCs`.
    - When refreshing the **same** currently selected entity (via WebSocket event or fallback timer), **keep the existing `_modals_cache` and `_prewarmed_modals` active while the RPC is in flight** and swap atomically on completion — never wipe the cache upfront.
 
-5. **Lazy Subform Imports, Cached Reference Lookups & Stale-Load Guards**:
-   - Import subforms lazily inside button/dropdown handlers (`Contacts`, `Settings`, `PartsHub`, `Report`, `DefectsForm` secondary dialogs) rather than at module top-level.
-   - Always back `SearchKeyword` / dropdown reference lists with `ModGetData` (`ModCache` + realtime invalidation), e.g., `ModGetData.getTechniciansCached()` and `ModGetData.getStaffCached()`.
+5. **Lazy Subform Imports, Hub Instance Caching & Stale-Load Guards**:
+   - Cache top-level hub forms via `ModNavigation.prewarm_*` (`Contacts`, `Booking`, `Tracker`, `Revision`, `Inventory`, `Settings`, `Report`, cleared on logout/permission change via `ModNavigation.clear_cached_forms()`) and cache child subform instances in `self._subforms` inside multi-tab/selector hubs (`Contacts`, `Report`, `InventoryReport`, `TechnicianJobCardDetails`, `Settings`, `Revision`).
+   - Import subforms lazily inside button/dropdown handlers rather than at module top-level, and back `SearchKeyword` / dropdown reference lists with `ModGetData` (`ModCache` + realtime invalidation).
    - Guard rapid tab/report switching with a monotonic sequence counter (`self._load_seq += 1`) so slow views never overwrite newer user selections.
 
 6. **Modal CSS, GPU Compositing & Asset Preloading**:

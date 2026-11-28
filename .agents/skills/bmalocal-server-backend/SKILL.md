@@ -59,13 +59,14 @@ def update_job_status(job_id, new_status, notes=None):
 
 ### Key Principles
 - **Explicit Parameters**: Define arguments clearly; avoid `**kwargs` for public RPC contracts unless forwarding.
-- **Return Shape**: Return explicit JSON-serializable dictionaries or lists with a consistent structure (`{"success": True, ...}`).
+- **Return Shape & Anvil Serialization Safety**: Return explicit JSON-serializable dictionaries or lists with a consistent structure (`{"success": True, ...}`). **Never return `int` dictionary keys** from `@anvil.server.callable()` functions — Anvil RPC raises `anvil.server.SerializationError` on non-string dict keys; always cast dynamic ID keys with `str(id)` (e.g., `{str(jid): bundle}`).
 - **No Bare `except:`**: Catch specific exceptions (`ValueError`, `mysql.connector.Error`).
 - **Sanitized Logging**: Log errors with context to [logs/service_output.log](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/logs/service_output.log); never log customer passwords or payment tokens.
 - **Strict Separation of Test Code**: Test-specific utilities, mock endpoints, and calculations MUST NEVER be added to [server_code/BMALocal.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/BMALocal.py). All unit tests and calculation helpers belong strictly in `tests/` (e.g. `tests/helpers.py`, `tests/unit/`). Production files must remain purely production logic.
-- **Bundled Bootstrap Callables & Cursor Sharing**:
-  - For forms or views with multiple panels/modals (e.g., `get_progress_tracker_data(..., include_modals=True)`, `get_jobcard_form_data`, `get_part_edit_details`, `get_self_service_bootstrap`), expose a single atomic bootstrap callable rather than forcing the client to chain sequential RPCs in `__init__`.
-  - Share database work across modules via private `_fetch_*(cursor, ...)` helpers inside **one** `_get_current_user()` gate and **one** `with db_cursor() as cursor:` block. Never have a composite callable invoke 4–6 other `@anvil.server.callable()` wrappers that each re-run `_get_current_user()` and check out separate pool connections, and **never** add auth-skipping parameters to `@anvil.server.callable()` functions.
+- **Bundled Bootstrap Callables, Lightweight Search Indexes & Cursor Sharing**:
+  - For forms or views with multiple panels/modals (e.g., `get_progress_tracker_data(..., include_modals=True)`, `get_jobcard_form_data`, `get_part_edit_details`, `get_reports_bootstrap`, `get_settings_bootstrap`, `get_self_service_bootstrap`), expose a single atomic bootstrap callable rather than forcing the client to chain sequential RPCs in `__init__`.
+  - Keep cached search indexes ultra-lightweight (e.g., `get_tracker_search_index` selects only the 3 columns `ID, JobCardRef, Fullname` without `GROUP BY` joins across `tbl_invoices` or `tbl_payments`). Never pre-aggregate heavy detail payloads across thousands of historical rows just to populate a search dropdown.
+  - Share database work across modules via private `_fetch_*(cursor, ...)` helpers (such as `_fetch_progress_tracker_bundle_with_cursor`) inside **one** `_get_current_user()` gate and **one** `with db_cursor() as cursor:` block. Never have a composite callable invoke 4–6 other `@anvil.server.callable()` wrappers that each re-run `_get_current_user()` and check out separate pool connections, and **never** add auth-skipping parameters to `@anvil.server.callable()` functions.
   - After mutations, call `invalidate_lookup_cache(...)` (if cached via `cached_lookup()`) and `publish_realtime_event(topic, action, entity_id=...)` outside/after commit so open browsers synchronize without polling.
 
 

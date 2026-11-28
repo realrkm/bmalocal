@@ -9,19 +9,29 @@ This document outlines how unit tests are organized, mocked, and executed for BM
 
 ```text
 tests/
-├── conftest.py               # Shared pytest fixtures (mock DB, mock Anvil user, browser args)
-├── helpers.py                # Test helper functions, calculation utilities, and stubs
-├── unit/                     # Unit test suites (pytest)
-│   ├── test_auth.py          # Session and role authorization checks
-│   ├── test_jobcards.py      # JobCard status machines & validations
-│   ├── test_invoices.py      # Invoice tax, line item, and total math
-│   ├── test_walkietalkie.py  # Message formatting and chat helpers
-│   └── test_contacts.py      # Client & technician record validations
-├── integration/              # Integration tests against test schema
-│   └── test_db_queries.py    # Query tests against isolated test schema
-└── e2e/                      # End-to-End browser tests (Playwright)
-    └── test_auth_flow.py     # Authentication, viewport rendering & regression flows
+├── conftest.py                                # Shared pytest fixtures (mock Anvil user, ModCache/client_code cleanup, browser args)
+├── helpers.py                                 # Test helper functions, calculation utilities, and stubs
+├── unit/                                      # Unit test suites (pytest)
+│   ├── test_auth.py                           # Session and role authorization checks
+│   ├── test_jobcards.py                       # JobCard status machines & validations
+│   ├── test_invoices.py                       # Invoice tax, line item, and total math
+│   ├── test_walkietalkie.py                   # Message formatting and chat helpers
+│   ├── test_contacts.py                       # Client & technician record validations
+│   ├── test_phase1_startup_performance.py     # Lazy optional server imports & startup checks
+│   ├── test_phase2_realtime_and_cache.py      # ModCache TTL/topic invalidation & realtime event publishing
+│   ├── test_reports_speed.py                  # Reports hub, sub-hubs, and get_reports_bootstrap speed
+│   ├── test_contacts_speed.py                 # Contacts hub, subforms, and cached toolkits speed
+│   ├── test_booking_speed.py                  # Booking sargable SQL, cache, and speculative reg pre-warm
+│   └── test_progress_tracker_modal_speed.py   # Lazy DB pool cap, ModCache single-flight, tracker search & atomic modals
+├── integration/                               # Integration tests against test schema
+│   └── test_db_queries.py                     # Query tests against isolated test schema
+└── e2e/                                       # End-to-End browser tests (Playwright)
+    └── test_auth_flow.py                      # Authentication, viewport rendering & regression flows
 ```
+
+### Namespace & Module Stubbing Hygiene (Hard Rule)
+- Always stub `anvil.*` and `client_code.*` modules inside individual test functions using `monkeypatch.setitem(sys.modules, ...)` — **never** assign `sys.modules[...] = ...` at module top-level during pytest collection, as top-level overrides pollute subsequent unit test files.
+- [tests/conftest.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/tests/conftest.py) automatically clears `ModCache` and strips dynamically bound non-dunder attributes from the `client_code` namespace package after each unit test so stubbed `client_code.ModGetData` attributes never leak across tests.
 
 ---
 
@@ -106,3 +116,5 @@ When fixing a bug, register the regression test below:
 | **BUG-006**: Self-service inspection checklist has no required photo upload | `theme/assets/selfservice.js`, `client_code/SelfService/__init__.py` | `test_saving_selfservice_checklist_rejects_missing_photos` | Blocks checklist saving without three uploads; validates media conversion and forwards photo uploads for persistence |
 | **BUG-007**: Final Quality & Handover is not restored across checklist formats | `server_code/BMALocal.py`, `client_code/VerifyTask/__init__.py`, `theme/assets/selfservice.js` | `test_get_vehicle_inspection_data_loads_verify_task_section_f_row` | Loads legacy and shared Section F records, preserves current checkbox keys and fields, and hydrates self-service checklist data without overwriting local drafts |
 | **BUG-008**: Technician Portal service history search strips spaces from registration in empty/loading messages | `theme/assets/selfservice.js` | `test_selfservice_js_preserves_entered_spacing_in_no_matches_message` | Preserves trimmed uppercase spacing entered by the user in Technician Portal loading and empty-state messages while retaining normalized SQL matching |
+| **BUG-009**: Anvil RPC `SerializationError` on `int` dict keys in batch modal callables | `server_code/job_cards.py` | `test_tracker_search_index_and_batch_modals_happy_invalid_unauth_and_invalidation` | Ensures batch modal dictionary keys are always `str(job_id)` rather than raw `int` keys |
+| **BUG-010**: MySQL `1040: Too many connections`, 9x duplicate `get_tracker_search_index` stampede, and slow ProgressTracker modals | `server_code/_common.py`, `server_code/job_cards.py`, `client_code/ModCache.py`, `client_code/ProgressTracker/__init__.py` | `test_db_pool_is_lazy_and_capped_for_persistent_downlink_workers`, `test_mod_cache_warm_cached_deduplicates_concurrent_inflight_rpcs`, `test_progress_tracker_search_and_dropdown_change_execute_with_zero_blocking_rpcs` | Enforces lazy `<= 4` per-worker DB pool, single-flight `ModCache.warm_cached` deduplication, lightweight 3-column search index, data-only `result[0]` warm, and atomic `include_modals=True` hydration |

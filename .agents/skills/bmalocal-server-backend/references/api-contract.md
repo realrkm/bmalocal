@@ -24,7 +24,9 @@ This register documents key `@anvil.server.callable` endpoints, their input/outp
 | `saveOrUpdateTechnicianPortalDefectsAndRequestedParts` | `jobcardID, tech_notes, defects, requiredparts, staff, signature, checklist=None, inspection_images=None` | `bool`; checklist saves require and upsert `image_1`, `image_2`, and `image_3` in `tbl_vehicleinspectionimages` | Any Authenticated | `SelfService` | [x] | [ ] |
 | `delete_payment` | `payment_id: int` | `dict` (success, payment_id, jobcard_id) | `Admin` | `PaymentForm.RowTemplate3` | [x] | [ ] |
 | `calculate_invoice_breakdown` | `subtotal: float, discount_percent: float = 0.0, tax_rate_percent: float = 16.0` | `dict` (subtotal, discount_amount, net_subtotal, tax_amount, total_amount) | Any Authenticated | `InvoiceForm`, `QuoteForm` | [x] | [ ] |
+| `get_settings_bootstrap` | `None` | `dict` (roles, roles_list, roles_html, users) | Any Authenticated | `ModGetData`, `Settings` | [x] | [ ] |
 | `get_reports_bootstrap` | `sections: list[str] \| None = None` | `dict` (clients, car_details, technicians_report, assigned_jobcards, staffs_report, price_catalogue, stock_location, stock_balance, quote_invoice_totals, payment_summary) | Any Authenticated | `ModGetData`, `Report` | [x] | [ ] |
+| `get_assigned_jobcards_bootstrap` | `None` | `dict` (technicians, jobcards_by_status) | Any Authenticated | `ModGetData`, `AssignedJobcards` | [x] | [ ] |
 | `get_periodic_invoices_with_summary` | `start_date, end_date, jobcard_id: int` | `dict` (invoices, summary) | Any Authenticated | `MonthlyPerformanceSchedule` | [x] | [ ] |
 | `save_monthly_schedule_batch` | `jobcard_id: int, fullname: str, invoice_total, total_paid, total_discount, balance, rows: list[dict]` | `dict` (success, saved_count) | Any Authenticated | `MonthlyPerformanceSchedule` | [x] | [ ] |
 | `get_toolkits` | `value: int \| None = None` | `list[dict]` (ID, ToolkitName, Cost) | Any Authenticated | `Tehnicians`, `EditTechnician`, `EditToolkit`, `ModGetData` | [x] | [ ] |
@@ -33,9 +35,13 @@ This register documents key `@anvil.server.callable` endpoints, their input/outp
 | `getBookingDetails` | `None` | `list[dict]` (No, ID, Fullname, Phone, RegNo, Period, FormattedSchedule, Details) | Any Authenticated | `Booking`, `ModGetData` | [x] | [ ] |
 | `saveBookingDetails` | `customer_id: int, regno: str, period, details: str` | `bool` (invalidates cache + publishes `bookings` event) | Any Authenticated | `Booking` | [x] | [ ] |
 | `updateAppointmentSent` | `booking_id: int` | `None` (invalidates cache + publishes `bookings` event) | Any Authenticated | `Booking.RowTemplate24` | [x] | [ ] |
-| `get_tracker_search_index` | `None` | `list[dict]` (id, label, ref_low, name_low, summary) | Any Authenticated | `ModGetData`, `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
-| `search_tracker_jobcards` | `search_value: str` | `dict` (items, summaries, top_modals) | Any Authenticated | `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
-| `get_progress_tracker_modals_batch` | `job_ids: list[int]` (up to 5) | `dict[int, dict]` (modals bundles) | Any Authenticated | `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
+| `get_jobcard_form_data` | `job_id: int` | `dict \| None` (full job card, client, checked-in staff, assigned technician, cleaned `WorkDone`) | Any Authenticated | `JobCardForm`, `EditJobCard`, `ProgressTracker` | [x] | [ ] |
+| `get_defects_form_init_data` | `job_id: int` | `dict` (defects_list with inline base64 `Signature`, fallback, cached `staff_names`) | Any Authenticated | `DefectsForm`, `ProgressTracker` | [x] | [ ] |
+| `get_progress_tracker_data` | `job_id: int, include_modals: bool = False` | `dict \| None` (job_card, client, invoice_status, invoice_total, previous_payment, cancelled_reason, plus `modals` when `include_modals=True`) | Any Authenticated | `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
+| `get_progress_tracker_modals_bundle` | `job_id: int` | `dict` (jobcard, defects, quote, confirm, invoice, payment) | Any Authenticated | `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
+| `get_tracker_search_index` | `None` | `list[dict]` (lightweight 3-column index: `id`, `label`, `ref_low`, `name_low`) | Any Authenticated | `ModGetData`, `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
+| `search_tracker_jobcards` | `search_value: str` | `dict` (`items`, `index`, `top_bundle`) | Any Authenticated | `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
+| `get_progress_tracker_modals_batch` | `job_ids: list[int]` (up to 5) | `dict[str, dict]` (string-keyed modal bundles for Anvil RPC serialization safety) | Any Authenticated | `ProgressTracker`, `ProgressTrackerMobileView` | [x] | [ ] |
 | `get_stats` | `user_agent_string: str` | `dict` (client geolocation/OS) | Public / Anvil context | `Launcher`, `Main` | [x] | [ ] |
 
 ---

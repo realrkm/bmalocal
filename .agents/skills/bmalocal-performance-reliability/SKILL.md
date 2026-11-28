@@ -52,13 +52,13 @@ Keep operations strictly within these latency limits on standard workshop hardwa
 
 ## 4. Connection Pooling & Resource Cleanup
 
-- Always use the `db_cursor()` context manager from [server_code/BMALocal.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/BMALocal.py#L90-L102).
+- Always use the `db_cursor()` context manager from [server_code/\_common.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/_common.py#L152-L165).
 - The context manager guarantees:
-  1. Connection is retrieved from `_db_pool`.
+  1. Connection is retrieved from the lazy per-worker `_get_db_pool()` (`pool_size` default `2`, capped at `<= 4` per `anvil_downlink_worker` process).
   2. Transaction commits automatically on success.
   3. Transaction rolls back automatically on error.
   4. Both cursor and connection are safely returned to the pool in the `finally:` block.
-- Leaked connections exhaust the pool (`pool_size=5`), causing all subsequent user requests to stall.
+- **Persistent Multi-Worker Pool Cap**: Because `DOWNLINK_CAN_PERSIST="true"` keeps spawned `anvil_downlink_worker` OS processes alive, never eagerly create `_db_pool` at module import time and never raise per-worker `pool_size` above `4` (prevents `DatabaseError: 1040: Too many connections` across concurrent workers).
 
 ---
 
@@ -90,9 +90,10 @@ Use this checklist whenever optimizing slow or intermittently sluggish forms/mod
    - Replace correlated subqueries with flat `LEFT JOIN`s and compute totals/statuses in Python from already-fetched rows rather than running duplicate `SUM(...)` queries.
    - Encode small binary images (e.g., staff/customer signatures) as inline `data:image/png;base64,...` strings instead of `anvil.BlobMedia` so rendering does not trigger extra `/_/downlink-media/...` HTTP requests.
 
-2. **Eliminate Click-Time Skulpt Construction via Multi-Tier Pre-Warming**:
-   - **Speculative Search Warm**: After search results populate a selector dropdown, silently hydrate and pre-warm `result[0]` in `setTimeout(..., 0)` while the user opens the dropdown.
-   - **Status-Prioritized Idle Pre-Warm**: Once bundle data is in RAM, pre-instantiate form components in `0 ms` `setTimeout` slices, starting with the modal matching the entity's current workflow stage. Defer second-level child pre-warms (e.g., `EditJobCard` inside `JobCardForm`) until the first modal's `show` event.
+2. **Eliminate Click-Time Skulpt Construction & Duplicate RPC Stampedes**:
+   - **Single-Flight Background Warmers (`ModCache.warm_cached` / `is_inflight`)**: Because `pointerenter`, `mousedown`, `touchstart`, and `form_show` all fire within `80 ms` while Skulpt suspends an in-flight RPC, every hover/startup pre-warm MUST use `ModCache.warm_cached(...)` or an `_inflight` set so 1 user action never triggers 3–9 parallel duplicate RPCs (and avoid firing non-essential lookup RPCs on `Main` login timers).
+   - **Speculative Data-Only Search Warm**: After search results populate a selector dropdown, silently hydrate **JSON data only** (`get_progress_tracker_data(first_id, True)`) for `result[0]` in `setTimeout(..., 0)` — **never** pre-construct detached `FormClass(...)` DOM trees for unselected search hits.
+   - **Frame-Paced Selected-Only Form Pre-Warm**: Once bundle data is active for the **1 currently selected entity**, pre-instantiate form components in `16 ms` (`setTimeout(..., 16)`) frame-paced slices guarded by a monotonic `_prewarm_seq` counter (starting with the active workflow stage's modal) so Chrome never logs `[Violation] 'setTimeout' handler took <N>ms`. Defer second-level child pre-warms (e.g., `EditJobCard` inside `JobCardForm`) until the first modal's `show` event.
    - **Hover / Pointer-Down Pre-Warm**: Bind passive `pointerenter`, `mousedown`, and `touchstart` handlers on action buttons to immediately build that button's target form before `click` fires.
    - **In-Place Modal Swap**: Swap modal-to-modal transitions inside the existing open modal (`self.clear(); self.add_component(..., full_width_row=True)`) instead of closing and re-opening `alert()`.
 

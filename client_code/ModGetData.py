@@ -69,7 +69,13 @@ def getToolkitsCached(force_refresh=False):
 def warmContactsCaches(permissions=None, force_refresh=False):
     subs = ((permissions or {}).get("CONTACT") or {}).get("subs") if permissions is not None else None
     if subs is None or not subs or subs.get("Technicians"):
-        getToolkitsCached(force_refresh=force_refresh)
+        ModCache.warm_cached(
+            "toolkits_list",
+            lambda: _call_silent("get_toolkits", None),
+            topic="contacts",
+            ttl_seconds=300,
+            force_refresh=force_refresh,
+        )
 
 
 def peekBookingsCached():
@@ -86,15 +92,44 @@ def getBookingsCached(force_refresh=False):
     )
 
 
+def warmBookingsCached(force_refresh=False):
+    return ModCache.warm_cached(
+        "upcoming_bookings",
+        lambda: _call_silent("getBookingDetails"),
+        topic="bookings",
+        ttl_seconds=120,
+        force_refresh=force_refresh,
+    )
+
+
 def peekTrackerSearchIndexCached():
     return ModCache.get_cached("tracker_search_index")
+
+
+def setTrackerSearchIndexCached(rows):
+    return ModCache.set_cached(
+        "tracker_search_index",
+        rows,
+        topic=("jobcards", "contacts"),
+        ttl_seconds=180,
+    )
 
 
 def getTrackerSearchIndexCached(force_refresh=False):
     return ModCache.get_or_fetch(
         "tracker_search_index",
         lambda: _call_silent("get_tracker_search_index"),
-        topic="jobcards",
+        topic=("jobcards", "contacts"),
+        ttl_seconds=180,
+        force_refresh=force_refresh,
+    )
+
+
+def warmTrackerSearchIndex(force_refresh=False):
+    return ModCache.warm_cached(
+        "tracker_search_index",
+        lambda: _call_silent("get_tracker_search_index"),
+        topic=("jobcards", "contacts"),
         ttl_seconds=180,
         force_refresh=force_refresh,
     )
@@ -109,6 +144,26 @@ def getInterimStaffCached(force_refresh=False):
         "interim_staff",
         lambda: _call_silent("getInterimQuoteAndAmendedInvoiceStaff"),
         topic="contacts",
+        ttl_seconds=300,
+        force_refresh=force_refresh,
+    )
+
+
+def warmInterimStaffCached(force_refresh=False):
+    return ModCache.warm_cached(
+        "interim_staff",
+        lambda: _call_silent("getInterimQuoteAndAmendedInvoiceStaff"),
+        topic="contacts",
+        ttl_seconds=300,
+        force_refresh=force_refresh,
+    )
+
+
+def warmLocationAndSupplierCached(force_refresh=False):
+    return ModCache.warm_cached(
+        "locations_and_suppliers",
+        lambda: _call_silent("getLocationAndSupplier"),
+        topic="inventory",
         ttl_seconds=300,
         force_refresh=force_refresh,
     )
@@ -156,11 +211,18 @@ def getUsersCached(force_refresh=False):
 
 def warmSettingsCaches(force_refresh=False):
     if not force_refresh and (
-        ModCache.get_cached("roles_dropdown") is not None
-        and ModCache.get_cached("users_list") is not None
+        ModCache.is_inflight("settings_bootstrap")
+        or (
+            ModCache.get_cached("roles_dropdown") is not None
+            and ModCache.get_cached("users_list") is not None
+        )
     ):
         return
-    bundle = _call_silent("get_settings_bootstrap")
+    ModCache._INFLIGHT.add("settings_bootstrap")
+    try:
+        bundle = _call_silent("get_settings_bootstrap")
+    finally:
+        ModCache._INFLIGHT.discard("settings_bootstrap")
     if not bundle:
         return
     if bundle.get("roles") is not None:
@@ -349,8 +411,14 @@ def warmReportsCaches(permissions=None, force_refresh=False):
 
     if not requested_sections:
         return
+    if not force_refresh and ModCache.is_inflight("reports_bootstrap"):
+        return
 
-    bundle = _call_silent("get_reports_bootstrap", requested_sections)
+    ModCache._INFLIGHT.add("reports_bootstrap")
+    try:
+        bundle = _call_silent("get_reports_bootstrap", requested_sections)
+    finally:
+        ModCache._INFLIGHT.discard("reports_bootstrap")
     if not isinstance(bundle, dict):
         return
     if bundle.get("clients") is not None:

@@ -727,16 +727,71 @@ def test_progress_tracker_atomic_hydration_lru_and_post_edit_cache_preservation(
         sys.modules.pop("client_code.ProgressTracker", None)
 
 
+def test_db_pool_is_lazy_and_capped_for_persistent_downlink_workers(monkeypatch):
+    monkeypatch.delenv("DB_POOL_SIZE", raising=False)
+    fake_pool = MagicMock()
+    fake_conn = MagicMock()
+    fake_pool.get_connection.return_value = fake_conn
+
+    with patch.object(_common, "_db_pool", None), \
+         patch.object(_common.pooling, "MySQLConnectionPool", return_value=fake_pool) as pool_cls:
+        assert _common._db_pool is None
+        conn1 = _common.get_db_connection()
+        conn2 = _common.get_db_connection()
+        assert conn1 is fake_conn
+        assert conn2 is fake_conn
+        # Pool created lazily once, with safe per-worker size (<= 4, default 2) instead of 16
+        pool_cls.assert_called_once()
+        pool_size = pool_cls.call_args.kwargs["pool_size"]
+        assert 1 <= pool_size <= 4
+
+    # Even if env sets DB_POOL_SIZE=16, per-worker pool caps safely to prevent 1040 across workers
+    monkeypatch.setenv("DB_POOL_SIZE", "16")
+    with patch.object(_common, "_db_pool", None), \
+         patch.object(_common.pooling, "MySQLConnectionPool", return_value=fake_pool) as pool_cls:
+        _common.get_db_connection()
+        assert pool_cls.call_args.kwargs["pool_size"] <= 4
+
+
+def test_mod_cache_warm_cached_deduplicates_concurrent_inflight_rpcs(monkeypatch):
+    fake_anvil = _module("anvil")
+    fake_js = _module("anvil.js", window=SimpleNamespace(bmaRealtime=None))
+    fake_anvil.js = fake_js
+    monkeypatch.setitem(sys.modules, "anvil", fake_anvil)
+    monkeypatch.setitem(sys.modules, "anvil.js", fake_js)
+    monkeypatch.delitem(sys.modules, "client_code.ModCache", raising=False)
+
+    mod_cache = importlib.import_module("client_code.ModCache")
+    mod_cache.clear()
+
+    rpc_calls = 0
+
+    def simulated_reentrant_rpc():
+        nonlocal rpc_calls
+        rpc_calls += 1
+        # Simulate pointerenter + mousedown + touchstart + form_show firing while RPC #1 is suspended in Skulpt
+        for _ in range(8):
+            assert mod_cache.warm_cached("tracker_search_index", simulated_reentrant_rpc, topic="jobcards") is None
+        return [{"id": 42, "label": "Alice - JC-0042", "ref_low": "jc-0042", "name_low": "alice"}]
+
+    res = mod_cache.warm_cached("tracker_search_index", simulated_reentrant_rpc, topic="jobcards", ttl_seconds=180)
+    assert rpc_calls == 1
+    assert len(res) == 1
+    # Subsequent warm calls return cached list with 0 extra RPCs
+    assert mod_cache.warm_cached("tracker_search_index", simulated_reentrant_rpc, topic="jobcards") == res
+    assert rpc_calls == 1
+
+
 def test_tracker_search_index_and_batch_modals_happy_invalid_unauth_and_invalidation():
     _common.invalidate_lookup_cache()
     cursor = MagicMock()
     cursor.fetchall.side_effect = [
         [
-            (42, "JC-0042", 10, "KDA 123A", "BMW X5", "85000", "2026-11-01", "Ready for Pickup", "Alice Doe", "0711", 4000.0, 9, "Pending", 1500.0, None),
-            (41, "JC-0041", 11, "KDB 456B", "BMW X3", "50000", "2026-10-20", "Cancel Jobcard", "Bob Roe", "0722", None, None, None, None, "Client deferred"),
+            (42, "JC-0042", "Alice Doe"),
+            (41, "JC-0041", "Bob Roe"),
         ],
         [
-            (42, "JC-0042", 10, "KDA 123A", "BMW X5", "85000", "2026-11-01", "Ready for Pickup", "Alice Doe", "0711", 4000.0, 9, "Paid", 4000.0, None),
+            (42, "JC-0042", "Alice Doe"),
         ],
     ]
     fake_bundle = {
@@ -747,10 +802,28 @@ def test_tracker_search_index_and_batch_modals_happy_invalid_unauth_and_invalida
         "invoice": [],
         "payment": [],
     }
+    fake_tracker_payload = {
+        "job_card": {
+            "ID": 42,
+            "ClientDetails": 10,
+            "RegNo": "KDA 123A",
+            "MakeAndModel": "BMW X5",
+            "Mileage": "85000",
+            "ReceivedDate": "2026-11-01",
+            "Status": "In Service",
+        },
+        "client": {"Fullname": "Alice Doe", "Phone": "0711"},
+        "invoice_status": None,
+        "invoice_total": 0.0,
+        "previous_payment": 0.0,
+        "cancelled_reason": "",
+        "modals": fake_bundle,
+    }
 
     with patch.object(job_cards, "_get_current_user", return_value={"role_id": 1}), \
          patch.object(job_cards, "db_cursor") as db_ctx, \
-         patch.object(job_cards, "_fetch_modals_bundle_with_cursor", return_value=fake_bundle) as fetch_modals:
+         patch.object(job_cards, "_fetch_modals_bundle_with_cursor", return_value=fake_bundle), \
+         patch.object(job_cards, "_fetch_progress_tracker_bundle_with_cursor", return_value=fake_tracker_payload) as fetch_top:
         db_ctx.return_value.__enter__.return_value = cursor
 
         idx1 = bma.get_tracker_search_index()
@@ -758,28 +831,34 @@ def test_tracker_search_index_and_batch_modals_happy_invalid_unauth_and_invalida
         assert len(idx1) == 2
         assert idx1 == idx2
         assert db_ctx.call_count == 1  # Served from server TTL cache!
-        assert idx1[0]["summary"]["invoice_total"] == "4,000.00"
-        assert idx1[0]["summary"]["previous_payment"] == "1,500.00"
-        assert idx1[1]["summary"]["invoice_total"] == 0.0
-        assert idx1[1]["summary"]["cancelled_reason"] == "Client deferred"
+        executed_sql = cursor.execute.call_args_list[0].args[0]
+        assert "tbl_invoices" not in executed_sql
+        assert "tbl_payments" not in executed_sql
+        assert "summary" not in idx1[0]
+        assert idx1[0] == {
+            "id": 42,
+            "label": "Alice Doe - JC-0042",
+            "ref_low": "jc-0042",
+            "name_low": "alice doe",
+        }
 
-        # Cold/warm search_tracker_jobcards uses cached index + fetches top_modals in 1 DB checkout
+        # Cold search_tracker_jobcards uses cached index + hydrates top match atomically in 1 DB checkout
         search_res = bma.search_tracker_jobcards("alice")
         assert search_res["items"] == [("Alice Doe - JC-0042", 42)]
-        assert 42 in search_res["summaries"]
-        assert search_res["top_modals"] == {42: fake_bundle}
-        fetch_modals.assert_called_once_with(cursor, 42)
+        assert search_res["index"] == idx1
+        assert search_res["top_bundle"] == fake_tracker_payload
+        fetch_top.assert_called_once_with(cursor, 42)
 
-        # Batch modals deduplicates IDs and runs on 1 cursor
+        # Batch modals deduplicates IDs, runs on 1 cursor, and uses Anvil-safe string keys
         batch = bma.get_progress_tracker_modals_batch([42, 42, 41])
-        assert set(batch.keys()) == {42, 41}
+        assert set(batch.keys()) == {"42", "41"}
+        assert all(isinstance(k, str) for k in batch.keys())
 
-        # Publishing jobcards/payments/contacts automatically invalidates tracker_search_index
+        # Publishing jobcards/contacts automatically invalidates tracker_search_index
         with patch.object(_common, "_ensure_realtime_publisher_started"):
-            _common.publish_realtime_event("payments", "payment_created", entity_id=42)
+            _common.publish_realtime_event("jobcards", "updated", entity_id=42)
         idx3 = bma.get_tracker_search_index()
         assert len(idx3) == 1
-        assert idx3[0]["summary"]["invoice_status"] == "Paid"
 
     # Invalid inputs rejected
     with patch.object(job_cards, "_get_current_user", return_value={"role_id": 1}):
@@ -813,11 +892,39 @@ def test_progress_tracker_search_and_dropdown_change_execute_with_zero_blocking_
     monkeypatch, module_name, template_name
 ):
     timeouts = []
-    server_call = MagicMock()
-    server_call_s = MagicMock(return_value={
-        "42": {"jobcard": {"ID": 42}, "defects": None, "quote": [], "confirm": [], "invoice": [], "payment": []},
-        "43": {"jobcard": {"ID": 43}, "defects": None, "quote": [], "confirm": [], "invoice": [], "payment": []},
-    })
+    alert_mock = MagicMock(return_value=False)
+
+    def _make_full_payload(jid, idx):
+        return {
+            "job_card": {
+                "ID": jid,
+                "ClientDetails": 10,
+                "RegNo": f"KDA 10{idx}A",
+                "MakeAndModel": f"BMW X{idx + 1}",
+                "Mileage": "50000",
+                "ReceivedDate": "2026-11-01",
+                "Status": "In Service",
+            },
+            "client": {"Fullname": "Alice Doe", "Phone": "0711000000"},
+            "invoice_status": None,
+            "invoice_total": 0.0,
+            "previous_payment": 0.0,
+            "cancelled_reason": "",
+            "modals": {
+                "jobcard": {"ID": jid, "JobCardRef": f"JC-00{jid}"},
+                "defects": {"defects_list": [], "fallback": None, "staff_names": []},
+                "quote": [{"Item": "Oil"}],
+                "confirm": [{"Item": "Oil"}],
+                "invoice": [{"Item": "Oil"}],
+                "payment": [{"PaymentID": 1}],
+            },
+        }
+
+    payload_42 = _make_full_payload(42, 0)
+    payload_46 = _make_full_payload(46, 4)
+
+    server_call = MagicMock(return_value=payload_46)
+    server_call_s = MagicMock(return_value=payload_42)
 
     cached_index = [
         {
@@ -825,27 +932,11 @@ def test_progress_tracker_search_and_dropdown_change_execute_with_zero_blocking_
             "label": f"Alice Doe - JC-00{42 + i}",
             "ref_low": f"jc-00{42 + i}",
             "name_low": "alice doe",
-            "summary": {
-                "job_card": {
-                    "ID": 42 + i,
-                    "ClientDetails": 10,
-                    "RegNo": f"KDA 10{i}A",
-                    "MakeAndModel": f"BMW X{i + 1}",
-                    "Mileage": "50000",
-                    "ReceivedDate": "2026-11-01",
-                    "Status": "In Service",
-                },
-                "client": {"Fullname": "Alice Doe", "Phone": "0711000000"},
-                "invoice_status": None,
-                "invoice_total": 0.0,
-                "previous_payment": 0.0,
-                "cancelled_reason": "",
-            },
         }
         for i in range(5)
     ]
 
-    anvil = _module("anvil", Notification=MagicMock(), alert=MagicMock())
+    anvil = _module("anvil", Notification=MagicMock(), alert=alert_mock)
     anvil.__path__ = []
     anvil_tables = _module("anvil.tables", app_tables=MagicMock())
     anvil_tables.__path__ = []
@@ -865,7 +956,9 @@ def test_progress_tracker_search_and_dropdown_change_execute_with_zero_blocking_
     mod_get_data = _module(
         "client_code.ModGetData",
         peekTrackerSearchIndexCached=lambda: cached_index,
+        warmTrackerSearchIndex=MagicMock(return_value=cached_index),
         getTrackerSearchIndexCached=lambda force_refresh=False: cached_index,
+        setTrackerSearchIndexCached=MagicMock(),
         invalidateTrackerSearchIndex=MagicMock(),
     )
 
@@ -943,7 +1036,7 @@ def test_progress_tracker_search_and_dropdown_change_execute_with_zero_blocking_
     try:
         cls = getattr(tracker_mod, module_name)
         form = cls()
-        timeouts.clear()  # Clear initial index warm timer before testing click latency
+        timeouts.clear()
 
         # 1. btn_SearchCustomer_click populates all 5 dropdown results in 0 blocking RPCs!
         form.txtJobCardRef.text = "  alice  "
@@ -951,23 +1044,67 @@ def test_progress_tracker_search_and_dropdown_change_execute_with_zero_blocking_
         assert len(form.drop_down_JobCardRefDetails.items) == 5
         assert form.drop_down_JobCardRefDetails.items[0] == ("Alice Doe - JC-0042", 42)
         assert server_call.call_count == 0
-        assert server_call_s.call_count == 0  # Speculative batch deferred to setTimeout(..., 0)!
+        assert server_call_s.call_count == 0
 
-        # 2. Even BEFORE background batch runs, selecting the 5th item (job 46, outside top 3!)
-        # renders the ENTIRE tracker UI immediately in 0 blocking RPCs!
-        form.drop_down_JobCardRefDetails.selected_value = 46
+        # Flushing speculative timer warms ONLY result[0] (job 42) data — NO detached modal DOM trees built for unselected jobs!
+        while timeouts:
+            timeouts.pop(0)()
+        server_call_s.assert_called_once_with("get_progress_tracker_data", 42, True)
+        assert tracker_mod.JobCardForm.call_count == 0
+
+        # 2. Selecting result[0] (job 42) renders UI + activates _modals_cache in 0 RPCs!
+        form.drop_down_JobCardRefDetails.selected_value = 42
         form.drop_down_JobCardRefDetails_change()
         assert server_call.call_count == 0
-        assert server_call_s.call_count == 0
+        assert server_call_s.call_count == 1
+        assert form.label_RegNo.text == "KDA 100A"
+        assert form._modals_cache_job_id == 42
+
+        # 3. Selecting uncached 5th item (job 46) runs ONE atomic get_progress_tracker_data(46, True) RPC
+        # so _modals_cache is immediately ready (zero empty-cache race window!)
+        timeouts.clear()
+        form.drop_down_JobCardRefDetails.selected_value = 46
+        form.drop_down_JobCardRefDetails_change()
+        server_call.assert_called_once_with("get_progress_tracker_data", 46, True)
         assert form.label_Owner.text == "Alice Doe"
         assert form.label_RegNo.text == "KDA 104A"
         assert form.label_MakeAndModel.text == "BMW X5"
         assert form.label_in_service.background == "black"
+        assert form._modals_cache_job_id == 46
 
-        # 3. Flushing background timeouts warms top-3 + selected job modals via call_s without blocking UI!
+        # 4. Flushing staggered prewarm timers pre-builds ALL 6 modal forms for ONLY the selected job (46)!
         while timeouts:
             timeouts.pop(0)()
+        assert len(form._prewarmed_modals) == 6
+
+        for modal_cls in (
+            tracker_mod.JobCardForm,
+            tracker_mod.DefectsForm,
+            tracker_mod.QuoteForm,
+            tracker_mod.ConfirmForm,
+            tracker_mod.InvoiceForm,
+            tracker_mod.PaymentForm,
+        ):
+            modal_cls.reset_mock()
+
+        # 5. Clicking ALL 6 modal buttons executes with ZERO server calls AND ZERO synchronous form constructions!
+        server_call.reset_mock()
+        form.btn_JobCard_click()
+        form.btn_Defects_click()
+        form.btn_Quotation_click()
+        form.btn_Confirmed_click()
+        form.btn_Invoice_click()
+        form.btn_Payment_click()
         assert server_call.call_count == 0
-        assert server_call_s.call_count >= 1
+        assert alert_mock.call_count == 6
+        for modal_cls in (
+            tracker_mod.JobCardForm,
+            tracker_mod.DefectsForm,
+            tracker_mod.QuoteForm,
+            tracker_mod.ConfirmForm,
+            tracker_mod.InvoiceForm,
+            tracker_mod.PaymentForm,
+        ):
+            assert modal_cls.call_count == 0
     finally:
         sys.modules.pop(target, None)

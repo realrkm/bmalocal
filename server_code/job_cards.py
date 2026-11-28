@@ -718,69 +718,74 @@ def getWorkDoneInJobCard(jobcardID):
 
 # ***************************************************Progress Tracker Refresh Details Section ************************************
 
+def _fetch_progress_tracker_bundle_with_cursor(cursor, job_id):
+    """Fetch both the ProgressTracker summary fields and all 6 modal payloads on a single DB cursor."""
+    modals = _fetch_modals_bundle_with_cursor(cursor, job_id)
+    jc = modals["jobcard"]
+    if not jc:
+        return None
+
+    inv_rows = modals["invoice"]
+    invoice_status = inv_rows[-1].get("Status") if inv_rows else None
+    if inv_rows:
+        raw_inv_total = sum(
+            (r["QuantityIssued"] if isinstance(r["QuantityIssued"], (int, float)) else 1.0)
+            * (r["Amount"] or 0.0)
+            for r in inv_rows
+        )
+        invoice_total = f"{float(raw_inv_total):,.2f}"
+    else:
+        invoice_total = 0.0
+
+    cursor.execute(
+        "SELECT SUM(AmountPaid) FROM tbl_payments WHERE JobCardRefID = %s",
+        (job_id,),
+    )
+    pay_row = cursor.fetchone()
+    previous_payment = (
+        f"{float(pay_row[0]):,.2f}"
+        if pay_row and pay_row[0] is not None
+        else 0.0
+    )
+
+    cancelled_reason = ""
+    if jc["Status"] == "Cancel Jobcard":
+        cursor.execute(
+            "SELECT Reason FROM tbl_cancelledjobcards WHERE AssignedJobID = %s",
+            (job_id,),
+        )
+        reason_row = cursor.fetchone()
+        cancelled_reason = reason_row[0] if reason_row else ""
+
+    return {
+        "job_card": {
+            "ID": jc["ID"],
+            "ClientDetails": jc["ClientDetails"],
+            "RegNo": jc["RegNo"],
+            "MakeAndModel": jc["MakeAndModel"],
+            "Mileage": jc["Mileage"],
+            "ReceivedDate": jc["ReceivedDate"],
+            "Status": jc["Status"],
+        },
+        "client": {
+            "Fullname": jc["ClientFullname"],
+            "Phone": jc["ClientPhone"],
+        },
+        "invoice_status": invoice_status,
+        "invoice_total": invoice_total,
+        "previous_payment": previous_payment,
+        "cancelled_reason": cancelled_reason,
+        "modals": modals,
+    }
+
+
 @anvil.server.callable()
 def get_progress_tracker_data(job_id, include_modals=False):
     _get_current_user()
 
     with db_cursor() as cursor:
         if include_modals:
-            modals = _fetch_modals_bundle_with_cursor(cursor, job_id)
-            jc = modals["jobcard"]
-            if not jc:
-                return None
-
-            inv_rows = modals["invoice"]
-            invoice_status = inv_rows[-1].get("Status") if inv_rows else None
-            if inv_rows:
-                raw_inv_total = sum(
-                    (r["QuantityIssued"] if isinstance(r["QuantityIssued"], (int, float)) else 1.0)
-                    * (r["Amount"] or 0.0)
-                    for r in inv_rows
-                )
-                invoice_total = f"{float(raw_inv_total):,.2f}"
-            else:
-                invoice_total = 0.0
-
-            cursor.execute(
-                "SELECT SUM(AmountPaid) FROM tbl_payments WHERE JobCardRefID = %s",
-                (job_id,),
-            )
-            pay_row = cursor.fetchone()
-            previous_payment = (
-                f"{float(pay_row[0]):,.2f}"
-                if pay_row and pay_row[0] is not None
-                else 0.0
-            )
-
-            cancelled_reason = ""
-            if jc["Status"] == "Cancel Jobcard":
-                cursor.execute(
-                    "SELECT Reason FROM tbl_cancelledjobcards WHERE AssignedJobID = %s",
-                    (job_id,),
-                )
-                reason_row = cursor.fetchone()
-                cancelled_reason = reason_row[0] if reason_row else ""
-
-            return {
-                "job_card": {
-                    "ID": jc["ID"],
-                    "ClientDetails": jc["ClientDetails"],
-                    "RegNo": jc["RegNo"],
-                    "MakeAndModel": jc["MakeAndModel"],
-                    "Mileage": jc["Mileage"],
-                    "ReceivedDate": jc["ReceivedDate"],
-                    "Status": jc["Status"],
-                },
-                "client": {
-                    "Fullname": jc["ClientFullname"],
-                    "Phone": jc["ClientPhone"],
-                },
-                "invoice_status": invoice_status,
-                "invoice_total": invoice_total,
-                "previous_payment": previous_payment,
-                "cancelled_reason": cancelled_reason,
-                "modals": modals,
-            }
+            return _fetch_progress_tracker_bundle_with_cursor(cursor, job_id)
 
         query = """
             SELECT
@@ -2051,76 +2056,20 @@ def transitionreadyforpickuptocomplete():
     return "All 'Ready for Pickup' jobcards have been updated to 'Complete'."
 
 def _fetch_tracker_search_index_rows(cursor):
+    """Lightweight 3-column lookup index (<10ms) without invoice/payment full-table aggregations."""
     query = """
         SELECT
             j.ID,
             j.JobCardRef,
-            j.ClientDetails,
-            j.RegNo,
-            j.MakeAndModel,
-            j.Mileage,
-            j.ReceivedDate,
-            j.Status,
-            c.Fullname,
-            c.Phone,
-            inv_agg.InvoiceTotal,
-            inv_agg.LatestInvoiceID,
-            inv_latest.Status AS InvoiceStatus,
-            pay.TotalPaid,
-            can.Reason
+            c.Fullname
         FROM tbl_jobcarddetails j
         INNER JOIN tbl_clientcontacts c ON c.ID = j.ClientDetails
-        LEFT JOIN (
-            SELECT
-                AssignedJobID,
-                SUM(
-                    CASE
-                        WHEN QuantityIssued IS NULL THEN COALESCE(Amount, 0)
-                        ELSE QuantityIssued * COALESCE(Amount, 0)
-                    END
-                ) AS InvoiceTotal,
-                MAX(ID) AS LatestInvoiceID
-            FROM tbl_invoices
-            GROUP BY AssignedJobID
-        ) inv_agg ON inv_agg.AssignedJobID = j.ID
-        LEFT JOIN tbl_invoices inv_latest ON inv_latest.ID = inv_agg.LatestInvoiceID
-        LEFT JOIN (
-            SELECT JobCardRefID, SUM(AmountPaid) AS TotalPaid
-            FROM tbl_payments
-            GROUP BY JobCardRefID
-        ) pay ON pay.JobCardRefID = j.ID
-        LEFT JOIN (
-            SELECT c1.AssignedJobID, c1.Reason
-            FROM tbl_cancelledjobcards c1
-            INNER JOIN (
-                SELECT AssignedJobID, MAX(ID) AS MaxID
-                FROM tbl_cancelledjobcards
-                GROUP BY AssignedJobID
-            ) cmax ON c1.ID = cmax.MaxID
-        ) can ON can.AssignedJobID = j.ID AND j.Status = 'Cancel Jobcard'
         ORDER BY j.ReceivedDate DESC, j.ID DESC
     """
     cursor.execute(query)
     rows = cursor.fetchall()
     index_entries = []
-    for row in rows:
-        (
-            job_id,
-            jobcard_ref,
-            client_id,
-            reg_no,
-            make_model,
-            mileage,
-            received_date,
-            status,
-            fullname,
-            phone,
-            inv_total,
-            latest_inv_id,
-            inv_status,
-            total_paid,
-            cancel_reason,
-        ) = row
+    for job_id, jobcard_ref, fullname in rows:
         fullname_str = fullname or ""
         ref_str = jobcard_ref or ""
         index_entries.append({
@@ -2128,25 +2077,6 @@ def _fetch_tracker_search_index_rows(cursor):
             "label": f"{fullname_str} - {ref_str}",
             "ref_low": ref_str.lower(),
             "name_low": fullname_str.lower(),
-            "summary": {
-                "job_card": {
-                    "ID": job_id,
-                    "ClientDetails": client_id,
-                    "RegNo": reg_no,
-                    "MakeAndModel": make_model,
-                    "Mileage": mileage,
-                    "ReceivedDate": received_date,
-                    "Status": status,
-                },
-                "client": {
-                    "Fullname": fullname_str,
-                    "Phone": phone or "",
-                },
-                "invoice_status": inv_status if latest_inv_id is not None else None,
-                "invoice_total": f"{float(inv_total or 0):,.2f}" if latest_inv_id is not None else 0.0,
-                "previous_payment": f"{float(total_paid):,.2f}" if total_paid is not None else 0.0,
-                "cancelled_reason": (cancel_reason or "") if status == "Cancel Jobcard" else "",
-            },
         })
     return index_entries
 
@@ -2163,7 +2093,7 @@ def _get_or_load_tracker_search_index(cursor=None):
 
 @anvil.server.callable()
 def get_tracker_search_index():
-    """Return cached lightweight ProgressTracker search + summary index."""
+    """Return cached lightweight ProgressTracker 3-column search index."""
     _get_current_user()
     return _get_or_load_tracker_search_index()
 
@@ -2172,8 +2102,8 @@ def get_tracker_search_index():
 def search_tracker_jobcards(search_value):
     """
     Cold-cache single-RPC search for ProgressTracker:
-    Returns matched dropdown items, pre-computed tracker summaries for ALL matches,
-    and the modal bundle for the top match in one DB connection checkout.
+    Returns matched dropdown items, the lightweight search index to seed ModCache,
+    and the atomic tracker + modals bundle for the top match in one DB connection checkout.
     """
     _get_current_user()
     if not isinstance(search_value, str) or not search_value.strip():
@@ -2187,21 +2117,22 @@ def search_tracker_jobcards(search_value):
             for entry in index_rows
             if low in entry["ref_low"] or low in entry["name_low"]
         ]
-        top_modals = {}
-        if matches:
-            first_id = matches[0]["id"]
-            top_modals[first_id] = _fetch_modals_bundle_with_cursor(cursor, first_id)
+        top_bundle = (
+            _fetch_progress_tracker_bundle_with_cursor(cursor, matches[0]["id"])
+            if matches
+            else None
+        )
 
     return {
         "items": [(m["label"], m["id"]) for m in matches],
-        "summaries": {m["id"]: m["summary"] for m in matches},
-        "top_modals": top_modals,
+        "index": index_rows,
+        "top_bundle": top_bundle,
     }
 
 
 @anvil.server.callable()
 def get_progress_tracker_modals_batch(job_ids):
-    """Fetch modal bundles for up to 5 Job Card IDs in a single RPC and DB cursor."""
+    """Fetch modal bundles for up to 5 Job Card IDs in a single RPC and DB cursor (string-keyed for Anvil serialization)."""
     _get_current_user()
     if not isinstance(job_ids, (list, tuple)):
         raise ValueError("job_ids must be a list of positive integers.")
@@ -2218,7 +2149,7 @@ def get_progress_tracker_modals_batch(job_ids):
     bundles = {}
     with db_cursor() as cursor:
         for jid in validated_ids:
-            bundles[jid] = _fetch_modals_bundle_with_cursor(cursor, jid)
+            bundles[str(jid)] = _fetch_modals_bundle_with_cursor(cursor, jid)
     return bundles
 
 

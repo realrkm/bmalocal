@@ -97,29 +97,46 @@ VEHICLE_INSPECTION_IMAGE_DIR = os.path.join(
 #anvil.server.connect(os.getenv("SERVER_UPLINK_KEY"))
 
 # ---------------------------------------------------------------------------
-# Connection pool — reuses TCP connections instead of opening one per request
+# Connection pool — lazy per-worker pool capped safely for persistent workers
 # ---------------------------------------------------------------------------
-_db_pool = pooling.MySQLConnectionPool(
-    pool_name="bma_pool",
-    pool_size=int(os.getenv("DB_POOL_SIZE", "16")),
-    host=os.getenv("DB_HOST"),
-    user=os.getenv("DB_USER"),
-    password=str(os.getenv("DB_PASSWORD")),
-    port=int(os.getenv("DB_PORT", "3306")),
-    database=os.getenv("DB_NAME"),
-    auth_plugin=os.getenv("DB_AUTH_PLUGIN", "caching_sha2_password"),
-)
+_db_pool = None
+_DB_POOL_LOCK = threading.Lock()
 
 
-def get_db_connection(max_retries=25, retry_delay=0.02):
-    """Return a connection from the shared pool, retrying if pool is temporarily saturated."""
+def _get_db_pool():
+    """Lazily initialize a small per-worker MySQL pool so persistent downlink workers never exhaust max_connections."""
+    global _db_pool
+    if _db_pool is not None:
+        return _db_pool
+    with _DB_POOL_LOCK:
+        if _db_pool is None:
+            try:
+                raw_size = int(os.getenv("DB_POOL_SIZE", "2") or "2")
+            except ValueError:
+                raw_size = 2
+            safe_pool_size = min(max(raw_size, 1), 4)
+            _db_pool = pooling.MySQLConnectionPool(
+                pool_name="bma_pool",
+                pool_size=safe_pool_size,
+                host=os.getenv("DB_HOST"),
+                user=os.getenv("DB_USER"),
+                password=str(os.getenv("DB_PASSWORD")),
+                port=int(os.getenv("DB_PORT", "3306")),
+                database=os.getenv("DB_NAME"),
+                auth_plugin=os.getenv("DB_AUTH_PLUGIN", "caching_sha2_password"),
+            )
+    return _db_pool
+
+
+def get_db_connection(max_retries=50, retry_delay=0.02):
+    """Return a connection from the worker pool, retrying briefly if all slots are busy."""
+    pool = _get_db_pool()
     for attempt in range(max_retries):
         try:
-            return _db_pool.get_connection()
+            return pool.get_connection()
         except mysql.connector.errors.PoolError:
             if attempt == max_retries - 1:
                 raise
-            import time
             time.sleep(retry_delay)
 
 

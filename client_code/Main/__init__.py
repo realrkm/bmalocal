@@ -126,7 +126,7 @@ class Main(MainTemplate):
         def _warm_revision(_evt=None):
             try:
                 with anvil.server.no_loading_indicator:
-                    ModGetData.getInterimStaffCached()
+                    ModGetData.warmInterimStaffCached()
                 ModNavigation.prewarm_Revision(self.permissions)
             except Exception:
                 pass
@@ -134,7 +134,7 @@ class Main(MainTemplate):
         def _warm_inventory(_evt=None):
             try:
                 with anvil.server.no_loading_indicator:
-                    ModGetData.getLocationAndSupplier()
+                    ModGetData.warmLocationAndSupplierCached()
                 ModNavigation.prewarm_Inventory(self.permissions)
             except Exception:
                 pass
@@ -166,32 +166,22 @@ class Main(MainTemplate):
         def _warm_booking(_evt=None):
             try:
                 with anvil.server.no_loading_indicator:
-                    ModGetData.getBookingsCached()
+                    ModGetData.warmBookingsCached()
                 ModNavigation.prewarm_Booking()
             except Exception:
                 pass
 
         def _warm_tracker(_evt=None):
             try:
-                with anvil.server.no_loading_indicator:
-                    ModGetData.getTrackerSearchIndexCached()
                 ModNavigation.prewarm_Tracker()
+                with anvil.server.no_loading_indicator:
+                    ModGetData.warmTrackerSearchIndex()
             except Exception:
                 pass
 
         _bind_btn("btn_Contact", _warm_contact)
         _bind_btn("btn_Booking", _warm_booking)
         _bind_btn("btn_Tracker", _warm_tracker)
-
-        tracker_perms = (getattr(self, "permissions", None) or {}).get("TRACKER", {})
-        if tracker_perms.get("main") or any((tracker_perms.get("subs") or {}).values()):
-            try:
-                anvil.js.window.setTimeout(
-                    lambda: ModGetData.getTrackerSearchIndexCached(),
-                    1200,
-                )
-            except Exception:
-                pass
         _bind_btn("btn_Revision", _warm_revision)
         _bind_btn("btn_Inventory", _warm_inventory)
         _bind_btn("btn_Settings", _warm_settings)

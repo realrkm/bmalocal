@@ -28,8 +28,8 @@ class ProgressTracker(ProgressTrackerTemplate):
         self._modals_cache_job_id = None
         self._prewarmed_modals = {}
         self._job_bundles_lru = {}
-        self._tracker_summary_map = {}
         self._inflight_bundle_jobs = set()
+        self._prewarm_seq = 0
         self._preload_modal_assets()
         self._attach_hover_prewarm()
         if hasattr(self.txtJobCardRef, "set_event_handler"):
@@ -43,17 +43,13 @@ class ProgressTracker(ProgressTrackerTemplate):
 
     def _warm_search_index_async(self, _evt=None, force_refresh=False):
         try:
-            fn = getattr(ModGetData, "getTrackerSearchIndexCached", None)
-            if not callable(fn):
+            warm_fn = getattr(ModGetData, "warmTrackerSearchIndex", None)
+            if callable(warm_fn):
+                warm_fn(force_refresh=force_refresh)
                 return
-            rows = fn(force_refresh=force_refresh) or []
-            smap = getattr(self, "_tracker_summary_map", None)
-            if smap is None:
-                self._tracker_summary_map = smap = {}
-            for entry in rows:
-                jid = entry.get("id")
-                if jid is not None and "summary" in entry:
-                    smap[int(jid) if str(jid).isdigit() else jid] = entry["summary"]
+            get_fn = getattr(ModGetData, "getTrackerSearchIndexCached", None)
+            if callable(get_fn):
+                get_fn(force_refresh=force_refresh)
         except Exception:
             pass
 
@@ -85,7 +81,9 @@ class ProgressTracker(ProgressTrackerTemplate):
                 def _make_handler(modal_key):
                     def _handler(_evt=None):
                         jid = self.drop_down_JobCardRefDetails.selected_value
-                        if jid:
+                        if not jid:
+                            return
+                        if self._modals_cache_job_id == jid:
                             self._prewarm_single_modal(jid, modal_key)
                     return _handler
                 h = _make_handler(key)
@@ -98,21 +96,33 @@ class ProgressTracker(ProgressTrackerTemplate):
         if search_btn is not None:
             try:
                 s_dom = anvil.js.get_dom_node(search_btn)
-                s_dom.addEventListener("pointerenter", self._warm_search_index_async, {"passive": True})
-                s_dom.addEventListener("mousedown", self._warm_search_index_async, {"passive": True})
-                s_dom.addEventListener("touchstart", self._warm_search_index_async, {"passive": True})
+                s_dom.addEventListener("pointerenter", self._on_search_btn_hover, {"passive": True})
+                s_dom.addEventListener("mousedown", self._on_search_btn_hover, {"passive": True})
+                s_dom.addEventListener("touchstart", self._on_search_btn_hover, {"passive": True})
             except Exception:
                 pass
 
+    def _on_search_btn_hover(self, _evt=None):
+        """Warm lightweight search index once and speculatively hydrate result[0] data if already cached."""
+        self._warm_search_index_async()
+        try:
+            term = (self.txtJobCardRef.text or "").strip().lower()
+            if not term:
+                return
+            idx_rows = getattr(ModGetData, "peekTrackerSearchIndexCached", lambda: None)()
+            if not idx_rows:
+                return
+            first_match = next(
+                (r for r in idx_rows if term in r.get("ref_low", "") or term in r.get("name_low", "")),
+                None,
+            )
+            if first_match:
+                jid = int(first_match["id"]) if str(first_match["id"]).isdigit() else first_match["id"]
+                anvil.js.window.setTimeout(lambda: self._warm_job_bundle_data(jid), 0)
+        except Exception:
+            pass
+
     def _evict_lru_job(self, job_id=None):
-        smap = getattr(self, "_tracker_summary_map", None)
-        if smap:
-            if job_id is None:
-                smap.clear()
-            else:
-                for k in list(smap.keys()):
-                    if str(k) == str(job_id):
-                        smap.pop(k, None)
         lru = getattr(self, "_job_bundles_lru", None)
         if not lru:
             return
@@ -127,9 +137,14 @@ class ProgressTracker(ProgressTrackerTemplate):
         lru = getattr(self, "_job_bundles_lru", None)
         if lru is None:
             self._job_bundles_lru = lru = {}
+        clean_tracker = (
+            {k: v for k, v in tracker_data.items() if k != "modals"}
+            if isinstance(tracker_data, dict)
+            else tracker_data
+        )
         lru.pop(job_id, None)
         lru[job_id] = {
-            "tracker": tracker_data,
+            "tracker": clean_tracker,
             "modals": modals_bundle,
             "prewarmed": prewarmed if prewarmed is not None else {},
         }
@@ -184,7 +199,7 @@ class ProgressTracker(ProgressTrackerTemplate):
 
     def _schedule_prewarm_single_modal(self, job_id, key):
         try:
-            anvil.js.window.setTimeout(lambda: self._prewarm_single_modal(job_id, key), 0)
+            anvil.js.window.setTimeout(lambda: self._prewarm_single_modal(job_id, key), 16)
         except Exception:
             pass
 
@@ -208,17 +223,23 @@ class ProgressTracker(ProgressTrackerTemplate):
         return tuple(ordered)
 
     def _schedule_prewarm_modals(self, job_id, active_status=None):
+        """Frame-paced modal pre-warming ONLY for the currently selected job_id (prevents setTimeout violations)."""
+        seq = getattr(self, "_prewarm_seq", 0) + 1
+        self._prewarm_seq = seq
         keys = self._priority_modal_keys(active_status)
+
         def _step(idx=0):
             if idx >= len(keys):
                 return
-            if self._modals_cache_job_id != job_id:
+            if getattr(self, "_prewarm_seq", seq) != seq or self._modals_cache_job_id != job_id:
                 return
             self._prewarm_single_modal(job_id, keys[idx])
-            try:
-                anvil.js.window.setTimeout(lambda: _step(idx + 1), 0)
-            except Exception:
-                pass
+            if idx + 1 < len(keys):
+                try:
+                    anvil.js.window.setTimeout(lambda: _step(idx + 1), 16)
+                except Exception:
+                    pass
+
         try:
             anvil.js.window.setTimeout(lambda: _step(0), 0)
         except Exception:
@@ -253,6 +274,23 @@ class ProgressTracker(ProgressTrackerTemplate):
     def _get_cached_or_fetch(self, job_id, key, server_fn):
         if self._modals_cache_job_id == job_id and key in self._modals_cache:
             return self._modals_cache[key]
+        lru = getattr(self, "_job_bundles_lru", None)
+        if lru and job_id in lru and key in lru[job_id]["modals"]:
+            entry = lru[job_id]
+            self._modals_cache = entry["modals"]
+            self._modals_cache_job_id = job_id
+            self._prewarmed_modals = entry["prewarmed"]
+            return self._modals_cache[key]
+        try:
+            with anvil.server.no_loading_indicator:
+                bundle = anvil.server.call("get_progress_tracker_modals_bundle", job_id)
+            if isinstance(bundle, dict) and key in bundle:
+                self._modals_cache = bundle
+                self._modals_cache_job_id = job_id
+                self._prewarmed_modals = {}
+                return bundle[key]
+        except Exception:
+            pass
         data = anvil.server.call(server_fn, job_id)
         if self._modals_cache_job_id != job_id:
             self._modals_cache = {}
@@ -333,97 +371,42 @@ class ProgressTracker(ProgressTrackerTemplate):
     def timer_update_tick(self, **event_args):
         self.refresh_selected_job_card(force_server=True)
 
-    def _store_modals_into_lru_and_active(self, job_id, modals, summary=None):
-        smap = getattr(self, "_tracker_summary_map", None) or {}
-        tracker_summary = summary or smap.get(job_id)
-        if tracker_summary is None and modals and modals.get("jobcard"):
-            jc = modals["jobcard"]
-            inv_rows = modals.get("invoice") or []
-            pay_rows = modals.get("payment") or []
-            raw_inv = sum(
-                (r["QuantityIssued"] if isinstance(r.get("QuantityIssued"), (int, float)) else 1.0)
-                * (r.get("Amount") or 0.0)
-                for r in inv_rows
-            )
-            raw_pay = sum(
-                float(str(r.get("AmountPaid") or 0).replace(",", "") or 0)
-                for r in pay_rows
-            )
-            tracker_summary = {
-                "job_card": {
-                    "ID": jc["ID"],
-                    "ClientDetails": jc["ClientDetails"],
-                    "RegNo": jc["RegNo"],
-                    "MakeAndModel": jc["MakeAndModel"],
-                    "Mileage": jc["Mileage"],
-                    "ReceivedDate": jc["ReceivedDate"],
-                    "Status": jc["Status"],
-                },
-                "client": {
-                    "Fullname": jc.get("ClientFullname", ""),
-                    "Phone": jc.get("ClientPhone", ""),
-                },
-                "invoice_status": inv_rows[-1].get("Status") if inv_rows else None,
-                "invoice_total": f"{float(raw_inv):,.2f}" if inv_rows else 0.0,
-                "previous_payment": f"{float(raw_pay):,.2f}" if pay_rows else 0.0,
-                "cancelled_reason": "",
-            }
-        if tracker_summary is None:
+    def _warm_job_bundle_data(self, job_id):
+        """Speculatively fetch tracker + modals DATA ONLY for result[0] (single-flight guarded, 0 form DOM builds)."""
+        if not job_id:
             return
-        prewarmed = {}
-        self._store_lru_job(job_id, tracker_summary, modals, prewarmed)
-        if self.drop_down_JobCardRefDetails.selected_value == job_id:
-            self._modals_cache = modals
-            self._modals_cache_job_id = job_id
-            self._prewarmed_modals = prewarmed
-            jc_status = tracker_summary["job_card"]["Status"]
-            eff = tracker_summary["invoice_status"] if jc_status == "Ready for Pickup" else jc_status
-            self._schedule_prewarm_modals(job_id, active_status=eff)
-            return
-
-        keys = ("jobcard", "defects", "quote", "confirm", "invoice", "payment")
-        def _bg_step(idx=0):
-            if idx >= len(keys):
-                return
-            if self.drop_down_JobCardRefDetails.selected_value == job_id:
-                return
-            self._prewarm_for_bundle(job_id, modals, prewarmed, keys[idx])
-            try:
-                anvil.js.window.setTimeout(lambda: _bg_step(idx + 1), 0)
-            except Exception:
-                pass
-        try:
-            anvil.js.window.setTimeout(lambda: _bg_step(0), 0)
-        except Exception:
-            pass
-
-    def _speculative_warm_batch(self, job_ids):
         lru = getattr(self, "_job_bundles_lru", None) or {}
+        if job_id in lru:
+            return
         inflight = getattr(self, "_inflight_bundle_jobs", None)
         if inflight is None:
             self._inflight_bundle_jobs = inflight = set()
-        missing = [jid for jid in (job_ids or ()) if jid and jid not in lru and jid not in inflight]
-        if not missing:
+        if job_id in inflight:
             return
-        inflight.update(missing)
+        inflight.add(job_id)
         try:
             with anvil.server.no_loading_indicator:
-                batch = anvil.server.call_s("get_progress_tracker_modals_batch", missing[:3]) or {}
-            for raw_id, modals in batch.items():
-                jid = int(raw_id) if str(raw_id).isdigit() else raw_id
-                if modals:
-                    self._store_modals_into_lru_and_active(jid, modals)
+                result = anvil.server.call_s("get_progress_tracker_data", job_id, True)
+            if isinstance(result, dict) and result.get("modals") is not None:
+                prewarmed = {}
+                self._store_lru_job(job_id, result, result["modals"], prewarmed)
+                if self.drop_down_JobCardRefDetails.selected_value == job_id and self._modals_cache_job_id != job_id:
+                    self._modals_cache = result["modals"]
+                    self._modals_cache_job_id = job_id
+                    self._prewarmed_modals = prewarmed
+                    jc_status = result["job_card"]["Status"]
+                    eff = result["invoice_status"] if jc_status == "Ready for Pickup" else jc_status
+                    self._schedule_prewarm_modals(job_id, active_status=eff)
         except Exception:
             pass
         finally:
-            for jid in missing:
-                inflight.discard(jid)
+            inflight.discard(job_id)
 
     def _background_speculative_warm(self, job_id):
-        self._speculative_warm_batch([job_id])
+        self._warm_job_bundle_data(job_id)
 
     def btn_SearchCustomer_click(self, **event_args):
-        """Search JobCardRef or client Fullname in <2ms from ModCache, with 1-RPC cold fallback."""
+        """Search JobCardRef or client Fullname in <2ms from ModCache, warming result[0] data speculatively."""
         self.txtJobCardRef.text = (self.txtJobCardRef.text or "").strip()
         if not self.txtJobCardRef.text:
             Notification("Please enter job card ref to proceed.", title="Blank Field(s) Found", style="warning", timeout=3).show()
@@ -431,26 +414,19 @@ class ProgressTracker(ProgressTrackerTemplate):
             return
 
         search_value = self.txtJobCardRef.text
-        smap = getattr(self, "_tracker_summary_map", None)
-        if smap is None:
-            self._tracker_summary_map = smap = {}
-
         idx_rows = getattr(ModGetData, "peekTrackerSearchIndexCached", lambda: None)()
         if idx_rows is not None:
             low = search_value.lower()
-            matches = [
-                r for r in idx_rows
-                if low in r.get("ref_low", "") or low in r.get("name_low", "")
+            result = [
+                (m["label"], int(m["id"]) if str(m["id"]).isdigit() else m["id"])
+                for m in idx_rows
+                if low in m.get("ref_low", "") or low in m.get("name_low", "")
             ]
-            for m in matches:
-                jid = int(m["id"]) if str(m["id"]).isdigit() else m["id"]
-                smap[jid] = m["summary"]
-            result = [(m["label"], int(m["id"]) if str(m["id"]).isdigit() else m["id"]) for m in matches]
             self.drop_down_JobCardRefDetails.items = result
             if result:
-                top_ids = [r[1] for r in result[:3]]
+                first_id = result[0][1]
                 try:
-                    anvil.js.window.setTimeout(lambda: self._speculative_warm_batch(top_ids), 0)
+                    anvil.js.window.setTimeout(lambda: self._warm_job_bundle_data(first_id), 0)
                 except Exception:
                     pass
             return
@@ -461,27 +437,20 @@ class ProgressTracker(ProgressTrackerTemplate):
         if isinstance(payload, dict):
             raw_items = payload.get("items") or []
             result = [(lbl, int(jid) if str(jid).isdigit() else jid) for lbl, jid in raw_items]
-            for raw_id, summary in (payload.get("summaries") or {}).items():
-                jid = int(raw_id) if str(raw_id).isdigit() else raw_id
-                smap[jid] = summary
-            for raw_id, modals in (payload.get("top_modals") or {}).items():
-                jid = int(raw_id) if str(raw_id).isdigit() else raw_id
-                if modals:
-                    self._store_modals_into_lru_and_active(jid, modals, summary=smap.get(jid))
+            index_rows = payload.get("index")
+            set_idx_fn = getattr(ModGetData, "setTrackerSearchIndexCached", None)
+            if index_rows is not None and callable(set_idx_fn):
+                set_idx_fn(index_rows)
+            top_bundle = payload.get("top_bundle")
+            if result and isinstance(top_bundle, dict) and top_bundle.get("modals") is not None:
+                self._store_lru_job(result[0][1], top_bundle, top_bundle["modals"], {})
         else:
             result = payload or []
 
         self.drop_down_JobCardRefDetails.items = result
-        try:
-            anvil.js.window.setTimeout(self._warm_search_index_async, 0)
-            if result and len(result) > 1:
-                next_ids = [r[1] for r in result[1:3]]
-                anvil.js.window.setTimeout(lambda: self._speculative_warm_batch(next_ids), 0)
-        except Exception:
-            pass
 
     def drop_down_JobCardRefDetails_change(self, **event_args):
-        """Render selected Job Card summary in <2ms from RAM cache and warm modals asynchronously."""
+        """Render selected Job Card in <2ms from LRU or 1 atomic RPC (tracker + modals together)."""
         if self.drop_down_JobCardRefDetails.selected_value:
             self.refresh_selected_job_card()
         else:
@@ -529,19 +498,6 @@ class ProgressTracker(ProgressTrackerTemplate):
             self._schedule_prewarm_modals(job_id, active_status=effective_status)
             return
 
-        smap = getattr(self, "_tracker_summary_map", None)
-        if not force_server and smap and job_id in smap:
-            if self._modals_cache_job_id is not None and self._modals_cache_job_id != job_id:
-                self._modals_cache = {}
-                self._modals_cache_job_id = None
-                self._prewarmed_modals = {}
-            self._apply_tracker_ui(smap[job_id])
-            try:
-                anvil.js.window.setTimeout(lambda: self._speculative_warm_batch([job_id]), 0)
-            except Exception:
-                self._speculative_warm_batch([job_id])
-            return
-
         # Only clear cache immediately if switching to an uncached different job_id;
         # when refreshing the SAME job_id, keep existing cache warm until new data arrives!
         if self._modals_cache_job_id is not None and self._modals_cache_job_id != job_id:
@@ -560,9 +516,6 @@ class ProgressTracker(ProgressTrackerTemplate):
                 return
 
             effective_status = self._apply_tracker_ui(result)
-
-        if smap is not None:
-            smap[job_id] = {k: v for k, v in result.items() if k != "modals"}
 
         modals = result.get("modals")
         if modals is not None:

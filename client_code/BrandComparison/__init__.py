@@ -329,6 +329,9 @@ class BrandComparison(BrandComparisonTemplate):
                 self.drop_down_select.focus()
                 return
 
+    def reset_view(self):
+        self.clear_form_fields()
+
     def clear_form_fields(self):
         """Reset all form fields and clear the repeating panel."""
         self.txt_SearchRegNo.text = ""

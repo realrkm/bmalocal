@@ -481,10 +481,8 @@ class AmendedInvoice(AmendedInvoiceTemplate):
     def deleteFile(self, jobCardID, docType):
         anvil.server.call("deleteFile", jobCardID, docType)
 
-    def clear_form_fields(self):
-        """Helper function to clear all form fields after saving"""
-
-        # Reset text boxes
+    def reset_view(self):
+        """Reset all input fields and draft rows in memory without stealing focus."""
         self.txtJobCardRef.text = ""
         self.text_box_searchPartNo.text = ""
         self.txtQuantity.text = ""
@@ -492,8 +490,6 @@ class AmendedInvoice(AmendedInvoiceTemplate):
         self.txtServices.text = ""
         self.txtAmount.text = ""
         self.txtPreviousAmount.text = ""
-    
-        # Reset labels
         self.label_MakeAndModel.text = ""
         self.label_Chassis.text = ""
         self.label_RegNo.text = ""
@@ -502,27 +498,20 @@ class AmendedInvoice(AmendedInvoiceTemplate):
         self.lbl_ID.text = ""
         self.lbl_PartNumber.text = ""
         self.lbl_PartName.text = ""
-    
-        # Reset dropdowns
         self.drop_down_JobCardRefDetails.items = []
         self.drop_down_JobCardRefDetails.selected_value = None
         self.drop_down_selectPart.items = []
         self.drop_down_selectPart.selected_value = None
-    
-        # Reset date picker
         self.date_picker_1.date = None
-    
-        # Clear repeating panel & local selection cache
         self.repeating_panel_assigned_parts.items = []
-        self._invoice_cache.clear()
-    
-        # Refresh form
-        self.refresh()
-    
-        # Restore focus for convenience
-        self.txtJobCardRef.focus()
-
         self.btn_SaveAndDownload.enabled = True
+
+    def clear_form_fields(self):
+        """Helper function to clear all form fields after saving"""
+        self.reset_view()
+        self._invoice_cache.clear()
+        self.refresh()
+        self.txtJobCardRef.focus()
 
     
 

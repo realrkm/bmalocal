@@ -11,102 +11,120 @@ import anvil.js
 import json
 from anvil.js import window
 from anvil.js.window import navigator, setTimeout
-from ..NotificationsAndAlerts import NotificationsAndAlerts
 
 _PERMS_STORAGE_KEY = "bma_user_permissions_cache_v1"
+_SELFSERVICE_STORAGE_KEY = "bma_selfservice_bootstrap_v1"
+
+
+def _normalize_user_dict(user):
+    """Normalize Anvil User Row or dict to plain {'email', 'role_id'} without Row key iteration."""
+    if user is None:
+        return None
+    if isinstance(user, dict):
+        return {"email": user.get("email"), "role_id": user.get("role_id")}
+    try:
+        email = user["email"]
+    except Exception:
+        email = None
+    try:
+        role_id = user["role_id"]
+    except Exception:
+        role_id = None
+    return {"email": email, "role_id": role_id}
 
 
 class Main(MainTemplate):
 
-    def __init__(self, permissions=None, user=None, revalidate_permissions=False, **properties):
+    def __init__(
+        self,
+        permissions=None,
+        user=None,
+        revalidate_permissions=False,
+        initial_notifications=None,
+        **properties,
+    ):
         self.init_components(**properties)
         self.home_component = self.column_panel_content
-        anvil.js.call('replaceBanner')
+        anvil.js.call("replaceBanner")
 
-        self.user = user
-        if self.user is None:
-            while anvil.users.get_user() is None:
-                anvil.users.login_with_form()
-            self.user = anvil.users.get_user()
+        raw_user = user
+        if raw_user is None:
+            raw_user = anvil.users.get_user()
+            while raw_user is None:
+                raw_user = anvil.users.login_with_form() or anvil.users.get_user()
+        self.user = _normalize_user_dict(raw_user)
 
         if self.user:
             if permissions is not None:
                 self.permissions = permissions
             else:
-                # Standalone fallback: fetch only when permissions was not passed at all
                 try:
-                    role_id = self.user.get("role_id") if isinstance(self.user, dict) else None
-                    self.permissions = anvil.server.call("get_user_permissions", role_id) if role_id else {}
+                    role_id = self.user.get("role_id")
+                    with anvil.server.no_loading_indicator:
+                        self.permissions = anvil.server.call_s("get_user_permissions", role_id) if role_id else {}
                 except Exception:
                     self.permissions = {}
             self.apply_permissions()
 
             if revalidate_permissions:
-                anvil.js.window.setTimeout(self.refresh_permissions_async, 500)
+                anvil.js.window.setTimeout(self.refresh_permissions_async, 400)
 
             self.notificationsandalerts = None
-
-            user_agent = navigator.userAgent
-            # Defer analytics until after the initial UI rendering and notifications settle
-            anvil.js.window.setTimeout(lambda: anvil.server.call_s('get_stats', user_agent), 4000)
-
             ModNavigation.home_form = self
-
-            set_default_error_handling(
-                ModGetData.handle_server_errors
-            )
+            set_default_error_handling(ModGetData.handle_server_errors)
 
             self.polling_active = True
-            self.poll_running = False   # ← guard against stacking
+            self.poll_running = False
             self.timeout_id = None
             self._rt_tokens = []
             self._rt_conn_token = None
-            self._subscribe_realtime()
-            # Defer initial notification fetch by 1500ms so dashboard UI paints immediately
-            anvil.js.window.setTimeout(self.start_notification_loop, 1500)
 
-            # Trigger an immediate check when user returns to this browser tab
-            def _on_visibility_change(*args):
-                if not getattr(anvil.js.window.document, "hidden", False) and self.polling_active and not self.poll_running:
-                    self.run_notification_poll()
-
-            try:
-                anvil.js.window.document.addEventListener("visibilitychange", _on_visibility_change)
-            except Exception:
-                pass
+            if isinstance(initial_notifications, dict):
+                self._apply_notifications_data(initial_notifications)
+            else:
+                # Warm reload path: paint shell immediately, then fetch notifications asynchronously
+                anvil.js.window.setTimeout(self.start_notification_loop, 350)
 
         # Setup Walkie Talkie Real-Time Chat
-        self.live_popup.clear()
         self.live_popup.visible = False
         self.fab_btn.tooltip = "Walkie Talkie Chat"
         self.fab_btn.enabled = True
         self.is_open = False
-        self._safe_js_call("setWtChatOpenStatus", False)
 
-        # Build user profile for chat
         user_prof = None
         if self.user:
-            try:
-                email = self.user.get("email", "") if isinstance(self.user, dict) else (self.user["email"] if "email" in self.user else "")
-                role_id = self.user.get("role_id") if isinstance(self.user, dict) else (self.user["role_id"] if "role_id" in self.user else None)
-                if email:
-                    user_prof = {
-                        "email": email,
-                        "name": email.split("@")[0],
-                        "role_name": "Admin" if role_id == 1 else "Staff",
-                    }
-                    self._safe_js_call("setWtCurrentUser", user_prof)
-            except Exception as e:
-                print("Error registering WT current user on login:", e)
+            email = self.user.get("email") or ""
+            role_id = self.user.get("role_id")
+            if email:
+                user_prof = {
+                    "email": email,
+                    "name": email.split("@")[0],
+                    "role_name": "Admin" if role_id == 1 else "Staff",
+                }
 
-        # Defer mounting WalkieTalkieChat slightly so the Main shell & sidebar paint first.
-        # Once mounted (hidden), DOM elements (#wtMessagesBody, etc.) are ready for unread badges
-        # and instant popup opening.
         self._wt_user_prof = user_prof
         self.walkie_chat = None
+        # Defer non-visual DOM listener binding & chat mounting past first paint frame
+        anvil.js.window.setTimeout(self._post_paint_init, 0)
         anvil.js.window.setTimeout(self._mount_walkie_chat, 250)
-        self._attach_sidebar_prewarm()
 
+    def _post_paint_init(self):
+        """Attach DOM hover prewarmers, realtime subscriptions, and chat state after first paint."""
+        self._safe_js_call("setWtChatOpenStatus", False)
+        if self._wt_user_prof:
+            self._safe_js_call("setWtCurrentUser", self._wt_user_prof)
+        if self.user:
+            self._subscribe_realtime()
+            def _on_visibility_change(*args):
+                if not getattr(anvil.js.window.document, "hidden", False) and self.polling_active and not self.poll_running:
+                    self.run_notification_poll()
+            try:
+                anvil.js.window.document.addEventListener("visibilitychange", _on_visibility_change)
+            except Exception:
+                pass
+            if self.notificationsandalerts is not None and not self._is_ws_connected() and self.timeout_id is None:
+                self.timeout_id = anvil.js.window.setTimeout(self.run_notification_poll, 30000)
+        self._attach_sidebar_prewarm()
         self._safe_js_call("updateWtBadgeDisplay")
 
     def _attach_sidebar_prewarm(self):
@@ -216,8 +234,9 @@ class Main(MainTemplate):
                 ModNavigation.clear_cached_forms()
                 self.apply_permissions()
             try:
-                email = self.user.get("email", "") if isinstance(self.user, dict) else self.user["email"]
-                role_id = self.user.get("role_id") if isinstance(self.user, dict) else self.user["role_id"]
+                norm_u = _normalize_user_dict(self.user) or {}
+                email = norm_u.get("email") or ""
+                role_id = norm_u.get("role_id")
                 anvil.js.window.sessionStorage.setItem(
                     _PERMS_STORAGE_KEY,
                     json.dumps({
@@ -298,6 +317,35 @@ class Main(MainTemplate):
         self.polling_active = True
         self.run_notification_poll()
 
+    def _apply_notifications_data(self, data):
+        """Update navbar alert badge and show latest toast notification from preloaded or polled data."""
+        if not isinstance(data, dict):
+            return
+        self.notificationsandalerts = data
+        notifications = data.get("notifications", [])
+        incomplete_defects = data.get("incomplete_defects", [])
+        tech_portal_info = data.get("technician_portal", [])
+        pricing_alert = data.get("pricing_alert", [])
+
+        notice = sum([bool(notifications), bool(incomplete_defects), bool(tech_portal_info), bool(pricing_alert)])
+
+        if notice > 0:
+            self.link_1.visible = True
+            self.link_1.text = str(notice)
+            self.link_1.foreground = "#00FF00"
+        else:
+            self.link_1.visible = False
+            self.link_1.text = None
+            self.link_1.foreground = "#FFFFFF"
+
+        if notifications:
+            notification = notifications[-1]
+            Notification(
+                f"{notification['jobcard']} - {notification['message']}",
+                style="warning",
+                timeout=3,
+            ).show()
+
     def run_notification_poll(self, *args):
         """The core polling block — guarded against stacking and inactive tabs."""
         if not self.polling_active or self.poll_running:
@@ -307,7 +355,6 @@ class Main(MainTemplate):
         try:
             if getattr(anvil.js.window.document, "hidden", False):
                 if self.polling_active:
-                    # Check again in 5s if tab becomes active, without calling the server
                     self.timeout_id = anvil.js.window.setTimeout(self.run_notification_poll, 5000)
                 return
         except Exception:
@@ -316,34 +363,10 @@ class Main(MainTemplate):
         self.poll_running = True
         try:
             with anvil.server.no_loading_indicator:
-                self.notificationsandalerts = anvil.server.call_s(
-                    'fetch_all_dashboard_notifications', self.user
+                data = anvil.server.call_s(
+                    "fetch_all_dashboard_notifications", self.user
                 )
-                data = self.notificationsandalerts
-
-                notifications = data.get("notifications", [])
-                incomplete_defects = data.get("incomplete_defects", [])
-                tech_portal_info = data.get("technician_portal", [])
-                pricing_alert = data.get("pricing_alert", [])
-
-                notice = sum([bool(notifications), bool(incomplete_defects), bool(tech_portal_info), bool(pricing_alert)])
-
-                if notice > 0:
-                    self.link_1.visible = True
-                    self.link_1.text = str(notice)
-                    self.link_1.foreground = "#00FF00"
-                else:
-                    self.link_1.visible = False
-                    self.link_1.text = None
-                    self.link_1.foreground = "#FFFFFF"
-
-                if notifications:
-                    notification = notifications[-1]
-                    Notification(
-                        f"{notification['jobcard']} - {notification['message']}",
-                        style="warning",
-                        timeout=3,
-                    ).show()
+                self._apply_notifications_data(data)
 
         except Exception as e:
             if "Authentication" in str(e) or "auth" in str(e).lower():
@@ -352,16 +375,15 @@ class Main(MainTemplate):
                 return
             print(f"Notification poll failed temporarily: {e}")
         finally:
-            self.poll_running = False   # ← releases the guard
+            self.poll_running = False
             if self.polling_active and not self._is_ws_connected():
-                # Fallback poll only when WebSocket is offline
                 self.timeout_id = anvil.js.window.setTimeout(self.run_notification_poll, 30000)
 
     def link_1_click(self, **event_args):
         """This method is called when the alert link is clicked"""
+        from ..NotificationsAndAlerts import NotificationsAndAlerts
         result = alert(content=NotificationsAndAlerts(self.user), title="Notifications And Alerts", dismissible=False, large=False)
         if result:
-            # Manually fire one iteration instantly upon dialog close
             self.run_notification_poll()
 
     # ─────────────────────────────────────────────
@@ -370,21 +392,18 @@ class Main(MainTemplate):
 
     def fab_btn_click(self, **event_args):
         if not hasattr(self, "walkie_chat") or self.walkie_chat is None:
-            # Lazy initialize WalkieTalkieChat on first user interaction
             from ..WalkieTalkieChat import WalkieTalkieChat
-            user_prof = None
-            if self.user:
-                try:
-                    email = self.user.get("email", "") if isinstance(self.user, dict) else (self.user["email"] if "email" in self.user else "")
-                    role_id = self.user.get("role_id") if isinstance(self.user, dict) else (self.user["role_id"] if "role_id" in self.user else None)
-                    if email:
-                        user_prof = {
-                            "email": email,
-                            "name": email.split("@")[0],
-                            "role_name": "Admin" if role_id == 1 else "Staff",
-                        }
-                except Exception:
-                    pass
+            user_prof = getattr(self, "_wt_user_prof", None)
+            if not user_prof and self.user:
+                norm_u = _normalize_user_dict(self.user) or {}
+                email = norm_u.get("email") or ""
+                role_id = norm_u.get("role_id")
+                if email:
+                    user_prof = {
+                        "email": email,
+                        "name": email.split("@")[0],
+                        "role_name": "Admin" if role_id == 1 else "Staff",
+                    }
             self.walkie_chat = WalkieTalkieChat(user_profile=user_prof, on_close=self.close_chat)
             self.live_popup.clear()
             self.live_popup.add_component(self.walkie_chat, full_width_row=True)
@@ -452,11 +471,25 @@ class Main(MainTemplate):
                     comp.foreground = "white"
 
     def load_component(self, cmpt):
-        # Clear only the inner content panel so fab_btn and live_popup are never unmounted
+        # Reset outgoing view to a clean default state before unmounting (while preserving RAM data caches)
         if hasattr(self, "column_panel_content") and self.column_panel_content in self.column_panel_main.get_components():
+            if hasattr(self.column_panel_content, "get_components"):
+                for prev in list(self.column_panel_content.get_components() or ()):
+                    if prev is not cmpt and hasattr(prev, "reset_view"):
+                        try:
+                            prev.reset_view()
+                        except Exception:
+                            pass
             self.column_panel_content.clear()
             self.column_panel_content.add_component(cmpt, full_width_row=True)
         else:
+            if hasattr(self.column_panel_main, "get_components"):
+                for prev in list(self.column_panel_main.get_components() or ()):
+                    if prev not in (cmpt, self.fab_btn, self.live_popup) and hasattr(prev, "reset_view"):
+                        try:
+                            prev.reset_view()
+                        except Exception:
+                            pass
             self.column_panel_main.clear()
             self.column_panel_main.add_component(cmpt, full_width_row=True)
             if self.fab_btn not in self.column_panel_main.get_components():
@@ -553,6 +586,7 @@ class Main(MainTemplate):
             pass
         try:
             anvil.js.window.sessionStorage.removeItem(_PERMS_STORAGE_KEY)
+            anvil.js.window.sessionStorage.removeItem(_SELFSERVICE_STORAGE_KEY)
         except Exception:
             pass
 

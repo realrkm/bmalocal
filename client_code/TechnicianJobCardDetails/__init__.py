@@ -82,12 +82,29 @@ class TechnicianJobCardDetails(TechnicianJobCardDetailsTemplate):
                 except Exception:
                     pass
 
+    def _reset_subform(self, key):
+        comp = (getattr(self, "_subforms", None) or {}).get(key)
+        if comp is not None and hasattr(comp, "reset_view"):
+            try:
+                comp.reset_view()
+            except Exception:
+                pass
+
+    def reset_view(self):
+        active_key = getattr(self, "_active_key", None)
+        if active_key:
+            self._reset_subform(active_key)
+        self.show_clicked_button("Technician")
+
     def _activate_subform(self, key, btn):
         self.highlight_active_button(key)
         btn.background = "#000000"
         self.card_2.visible = True
-        if getattr(self, "_active_key", None) == key and len(self.card_2.get_components()) > 0:
+        prev_key = getattr(self, "_active_key", None)
+        if prev_key == key and len(self.card_2.get_components()) > 0:
             return
+        if prev_key and prev_key != key:
+            self._reset_subform(prev_key)
         inst = self._get_or_create_subform(key)
         self.card_2.clear()
         if inst is not None:

@@ -118,6 +118,14 @@ class ServiceHistory(ServiceHistoryTemplate):
         except Exception:
             pass
 
+    def reset_view(self):
+        self.txt_VehicleReg.text = ""
+        self.repeating_panel_1.items = []
+        self.label_3.text = ""
+        self.label_4.text = ""
+        self.label_3.visible = False
+        self.label_4.visible = False
+
     def form_hide(self, **event_args):
         self._unsubscribe_realtime()
 

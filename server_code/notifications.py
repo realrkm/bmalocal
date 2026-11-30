@@ -179,22 +179,20 @@ def fetch_all_dashboard_notifications(logged_in_user):
         return {
             "notifications": [],
             "incomplete_defects": [],
-            "technician_portal": []
+            "technician_portal": [],
+            "pricing_alert": [],
         }
 
-    role_id = logged_in_user['role_id']
-    
     # Initialize the result dictionary
     result = {
         "notifications": [],
         "incomplete_defects": [],
         "technician_portal": [],
-        "pricing_alert": []
+        "pricing_alert": [],
     }
 
-    # Use a single database connection for all three queries
+    # Use a single database connection for all notification queries
     with db_cursor() as cursor:
-        
         # 1. Fetch Role Notifications
         query_notif = """
             SELECT jobcard, message, created_at
@@ -208,7 +206,7 @@ def fetch_all_dashboard_notifications(logged_in_user):
         if notif_row:
             result["notifications"].append({
                 "jobcard": notif_row[0],
-                "message": notif_row[1]
+                "message": notif_row[1],
             })
 
         # 2. Fetch Incomplete Defects Info
@@ -224,7 +222,7 @@ def fetch_all_dashboard_notifications(logged_in_user):
                 "jobcard": row[0],
                 "message": row[1],
                 "created_at": row[2].strftime("%Y-%m-%d %H:%M:%S"),
-                "active": "Yes" if row[3] in (1, True) else "No"
+                "active": "Yes" if row[3] in (1, True) else "No",
             })
 
         # 3. Fetch Technician Portal Info
@@ -240,35 +238,38 @@ def fetch_all_dashboard_notifications(logged_in_user):
                 "jobcard": row[0],
                 "message": row[1],
                 "created_at": row[2].strftime("%Y-%m-%d %H:%M:%S"),
-                "active": "Yes" if row[3] in (1, True) else "No"
+                "active": "Yes" if row[3] in (1, True) else "No",
             })
-        
-        # 4. Fetch Pricing Alert Details (fast existence check for badge)
-        query = """
-            SELECT 1
-            FROM tbl_carpartnames cpn
-            INNER JOIN tbl_partssellingprice psp 
-                ON cpn.ID = psp.CarPartsNamesID
-                AND psp.Amount > -1
-            INNER JOIN (
-                SELECT sp.CarPart, sp.UnitCost
-                FROM tbl_stockparts sp
+
+        # 4. Fetch Pricing Alert Details (cached in server TTL lookup; invalidated on inventory mutations)
+        def _load_pricing_alert():
+            query = """
+                SELECT 1
+                FROM tbl_carpartnames cpn
+                INNER JOIN tbl_partssellingprice psp
+                    ON cpn.ID = psp.CarPartsNamesID
+                    AND psp.Amount > -1
                 INNER JOIN (
-                    SELECT CarPart, MAX(ID) AS max_id
-                    FROM tbl_stockparts
-                    GROUP BY CarPart
-                ) latest
-                ON sp.CarPart = latest.CarPart 
-                AND sp.ID = latest.max_id
-            ) ls ON cpn.ID = ls.CarPart
-            WHERE 
-                ls.UnitCost IS NOT NULL
-                AND psp.Amount IS NOT NULL
-                AND ls.UnitCost > psp.Amount
-            LIMIT 1
-        """
-        cursor.execute(query)
-        if cursor.fetchone():
+                    SELECT sp.CarPart, sp.UnitCost
+                    FROM tbl_stockparts sp
+                    INNER JOIN (
+                        SELECT CarPart, MAX(ID) AS max_id
+                        FROM tbl_stockparts
+                        GROUP BY CarPart
+                    ) latest
+                    ON sp.CarPart = latest.CarPart
+                    AND sp.ID = latest.max_id
+                ) ls ON cpn.ID = ls.CarPart
+                WHERE
+                    ls.UnitCost IS NOT NULL
+                    AND psp.Amount IS NOT NULL
+                    AND ls.UnitCost > psp.Amount
+                LIMIT 1
+            """
+            cursor.execute(query)
+            return bool(cursor.fetchone())
+
+        if cached_lookup("dashboard_pricing_alert", _load_pricing_alert, ttl_seconds=180):
             result["pricing_alert"] = [{"has_alert": True}]
 
     return result

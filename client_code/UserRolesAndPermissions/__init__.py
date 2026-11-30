@@ -262,18 +262,22 @@ class UserRolesAndPermissions(UserRolesAndPermissionsTemplate):
     def refresh(self, **event_args):
         self.set_event_handler("x-refresh", self.refresh)
 
-    def reset_form(self):
-        """Called when resetting the form"""
-        self.drop_down_selectrole.items = ModGetData.getRolesCached() or []
+    def reset_view(self):
+        """Reset role dropdown and permission checkboxes in memory without server calls."""
+        cached_roles = ModCache.get_cached("roles_dropdown")
+        if cached_roles is not None:
+            self.drop_down_selectrole.items = cached_roles
         self.drop_down_selectrole.selected_value = None
-
-        # Clear all main + sub checkboxes
         for chk in self.main_checkboxes.values():
             chk.checked = False
         for subs in self.sections.values():
             for chk in subs:
                 chk.checked = False
 
+    def reset_form(self):
+        """Called when resetting the form"""
+        self.drop_down_selectrole.items = ModGetData.getRolesCached() or []
+        self.reset_view()
         self.refresh()
 
     

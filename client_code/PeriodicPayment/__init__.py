@@ -69,6 +69,15 @@ class PeriodicPayment(PeriodicPaymentTemplate):
         except Exception:
             pass
 
+    def reset_view(self):
+        """Clear filter inputs and restore cached full rows on leave."""
+        self.date_picker_start.date = None
+        self.date_picker_end.date = None
+        self.txt_SearchTerm.text = ""
+        cached = getattr(ModGetData, "peekPaymentSummaryCached", lambda: None)()
+        if cached is not None:
+            self.repeating_panel_1.items = cached
+
     def form_hide(self, **event_args):
         self._is_mounted = False
         self._unsubscribe_realtime()

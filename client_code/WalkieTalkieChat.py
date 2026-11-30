@@ -34,8 +34,18 @@ class WalkieTalkieChat(WalkieTalkieChatTemplate):
         try:
             user = anvil.users.get_user()
             if user:
-                email = user["email"] if "email" in user else ""
-                role_id = user["role_id"] if "role_id" in user else None
+                if isinstance(user, dict):
+                    email = user.get("email") or ""
+                    role_id = user.get("role_id")
+                else:
+                    try:
+                        email = user["email"] or ""
+                    except Exception:
+                        email = ""
+                    try:
+                        role_id = user["role_id"]
+                    except Exception:
+                        role_id = None
                 if email:
                     prof = {
                         "email": email,

@@ -25,6 +25,7 @@ class Report(ReportTemplate):
         self.permissions = permissions
         self._report_load_seq = 0
         self._subforms = {}
+        self._active_report = None
         self._authorized_reports = []
         self._prewarm_started = False
 
@@ -32,6 +33,7 @@ class Report(ReportTemplate):
         self.apply_permissions()
         self._attach_dropdown_prewarm()
         self.set_event_handler("show", self.form_show)
+        self.set_event_handler("hide", self.form_hide)
 
     def apply_permissions(self):
         """Apply only REPORT-related permissions in a single sorted pass."""
@@ -155,9 +157,43 @@ class Report(ReportTemplate):
         except Exception:
             pass
 
+    def _reset_subform(self, report_name):
+        comp = (getattr(self, "_subforms", None) or {}).get(report_name)
+        if comp is None:
+            return
+        if hasattr(comp, "reset_view"):
+            try:
+                comp.reset_view()
+            except Exception:
+                pass
+            return
+        if report_name in ("Clients", "Staffs") and hasattr(comp, "set_filter"):
+            try:
+                comp.set_filter(None)
+            except Exception:
+                pass
+
+    def reset_view(self):
+        """Reset Report combobox, search bar, and active report subform while keeping pre-warmed instances."""
+        prev = getattr(self, "_active_report", None) or self.cmbReport.selected_value
+        if prev:
+            self._reset_subform(prev)
+        self._active_report = None
+        self._report_load_seq += 1
+        self.cmbReport.selected_value = None
+        self.card_panel.clear()
+        self.card_panel.visible = False
+        self.search_keyword_1.text_box_search.text = ""
+        self.search_keyword_1.selected_result = None
+        self.search_keyword_1.text_box_search.visible = False
+        self.search_keyword_1.repeating_panel_results.visible = False
+
     def form_show(self, **event_args):
         """Warm report caches and pre-build authorized report subforms once Report opens."""
         self._trigger_background_warm()
+
+    def form_hide(self, **event_args):
+        self.reset_view()
 
     def refresh(self, **event_args):
         self.set_event_handler("x-refresh", self.refresh)
@@ -193,14 +229,20 @@ class Report(ReportTemplate):
     def cmbReport_change(self, **event_args):
         """Mount cached/pre-warmed report subform in milliseconds when selected."""
         selected = self.cmbReport.selected_value
+        prev = getattr(self, "_active_report", None)
+        if prev and prev != selected:
+            self._reset_subform(prev)
         self._report_load_seq += 1
         load_seq = self._report_load_seq
 
         if not selected:
+            self._active_report = None
             self.card_panel.clear()
             self.card_panel.visible = False
+            self._configure_search_bar(None)
             return
 
+        self._active_report = selected
         self._configure_search_bar(selected)
         comp = self._get_or_create_subform(selected)
         if selected in ("Clients", "Staffs") and hasattr(comp, "set_filter"):

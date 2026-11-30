@@ -348,52 +348,46 @@ def get_jobcard_and_defect_details(jobcard_ref_str):
 @anvil.server.callable()
 def getCarPartNamesAndCategory():
     _get_current_user()
-    with db_cursor() as cursor:
-        query = """
-            SELECT Name, Category, PartNo
-            FROM tbl_carpartnames
-            ORDER BY Category ASC, Name ASC
-        """
-        cursor.execute(query)
-        rows = cursor.fetchall()
-        
-        # Use a list comprehension and direct indices for maximum speed
-        return [
-            {
-                "Name": r[0], 
-                "Category": r[1], 
-                "PartNo": r[2]
-            } 
-            for r in rows
-        ]
+
+    def _load():
+        with db_cursor() as cursor:
+            query = """
+                SELECT Name, Category, PartNo
+                FROM tbl_carpartnames
+                ORDER BY Category ASC, Name ASC
+            """
+            cursor.execute(query)
+            rows = cursor.fetchall()
+            return [
+                {
+                    "Name": r[0],
+                    "Category": r[1],
+                    "PartNo": r[2],
+                }
+                for r in rows
+            ]
+
+    return list(cached_lookup("self_service_parts_taxonomy", _load, ttl_seconds=300))
+
+
 # *************************************************** Self Service Portal - List of Technicians for Dropdown Section ************************************
 @anvil.server.callable()
 def get_technicians_list():
     _get_current_user()
-    with db_cursor() as cursor:
-        # Use 'AS combined_name' to ensure both sides of the UNION have the same key
-        query = """
+
+    def _load():
+        with db_cursor() as cursor:
+            query = """
                 SELECT Staff AS combined_name FROM tbl_checkstaff WHERE IsArchived = FALSE
                 UNION ALL
                 SELECT Fullname AS combined_name FROM tbl_technicians WHERE IsArchived = FALSE
                 ORDER BY combined_name ASC
             """
-        cursor.execute(query)
-        rows = cursor.fetchall()
-        
-        result = []
-        for r in rows:
-            # Handle both dictionary-style and tuple-style rows safely
-            if isinstance(r, dict):
-                name = r["combined_name"]
-            else:
-                # If you only SELECT combined_name, it will be at index 0
-                name = r[0] 
-                
-            result.append({"Fullname": name})
-        
-        # Extract just the values into a flat list
-        return [r["Fullname"] if isinstance(r, dict) else r[0] for r in rows]
+            cursor.execute(query)
+            rows = cursor.fetchall()
+            return [r["combined_name"] if isinstance(r, dict) else r[0] for r in rows]
+
+    return list(cached_lookup("self_service_technicians", _load, ttl_seconds=300))
 
 # *************************************************** Self Service Portal - Customer Feedback And Approved Parts by Job Card Reference Section ************************************
 @anvil.server.callable()
@@ -532,7 +526,9 @@ def _update_carpart_categories(filter_mode: str = "all", params: tuple = ()):
             """
             cursor.executemany(update_sql, update_data)
 
-        return len(update_data)
+    if update_data:
+        invalidate_lookup_cache("self_service_parts_taxonomy")
+    return len(update_data)
     
 @anvil.server.callable()
 def update_carpart_categories():

@@ -12,6 +12,11 @@ class StocktakeAnalysis(StocktakeAnalysisTemplate):
     def __init__(self, **properties):
         self.init_components(**properties)
 
+    def reset_view(self):
+        self.date_picker_start.date = None
+        self.date_picker_end.date = None
+        self.txt_PartNo.text = ""
+
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
         self.btn_Search.enabled = False

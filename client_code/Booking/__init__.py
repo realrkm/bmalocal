@@ -68,9 +68,17 @@ class Booking(BookingTemplate):
         except Exception:
             pass
 
+    def reset_view(self):
+        """Reset draft input controls on leave while keeping the bookings grid and reg cache warm."""
+        try:
+            self.clear_form()
+        except Exception:
+            pass
+
     def form_hide(self, **event_args):
         self._is_mounted = False
         self._unsubscribe_realtime()
+        self.reset_view()
 
     def _on_jobcards_changed(self, evt=None):
         self._client_regs_cache.clear()
@@ -170,6 +178,8 @@ class Booking(BookingTemplate):
         """Reset all input components to their default state"""
         self.txt_ClientName.text = ""
         self.drop_down_selectCustomer.items = []
+        self.drop_down_selectCustomer.selected_value = None
         self.drop_down_car_reg.items = []
+        self.drop_down_car_reg.selected_value = None
         self.date_picker_period.date = None
         self.txt_area_details.text = ""

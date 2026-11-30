@@ -66,6 +66,14 @@ class AssignedJobCards(AssignedJobCardsTemplate):
         except Exception:
             pass
 
+    def reset_view(self):
+        self.date_picker_start.date = None
+        self.date_picker_end.date = None
+        self.drop_down_selectTechnician.selected_value = None
+        cached = getattr(ModGetData, "peekAssignedJobcardsBootstrapCached", lambda: None)()
+        if cached is not None:
+            self._apply_bootstrap(cached)
+
     def form_hide(self, **event_args):
         self._is_mounted = False
         self._unsubscribe_realtime()

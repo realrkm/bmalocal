@@ -131,13 +131,17 @@ class Tehnicians(TehniciansTemplate):
         # Clear form
         self.clear_form_fields()
 
-    def clear_form_fields(self):
-        """Helper function to clear all form fields after saving without extra server calls."""
+    def reset_view(self):
+        """Reset all input fields in memory without extra server calls or stealing focus."""
         self.txt_name.text = ""
         self.txt_phone.text = ""
         self.dropdown_toolkits.selected_value = None
-        self.txt_name.focus()
         self.btn_SaveAndNew.enabled = True
+
+    def clear_form_fields(self):
+        """Helper function to clear all form fields after saving without extra server calls."""
+        self.reset_view()
+        self.txt_name.focus()
 
     def btn_EditTechnician_click(self, **event_args):
         """Open pre-warmed EditTechnician modal in milliseconds."""

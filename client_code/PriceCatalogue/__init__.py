@@ -55,6 +55,12 @@ class PriceCatalogue(PriceCatalogueTemplate):
         except Exception:
             pass
 
+    def reset_view(self):
+        self.text_box_search.text = ""
+        cached = getattr(ModGetData, "peekPriceCatalogueCached", lambda: None)()
+        if cached is not None:
+            self.repeating_panel_1.items = cached
+
     def form_hide(self, **event_args):
         self._is_mounted = False
         self._unsubscribe_realtime()

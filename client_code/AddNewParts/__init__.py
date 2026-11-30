@@ -188,8 +188,8 @@ class AddNewParts(AddNewPartsTemplate):
         except Exception:
             pass
 
-    def clear_form_fields(self):
-        """Reset all form fields to blank/initial values"""
+    def reset_view(self):
+        """Reset all form fields in memory without triggering server calls."""
         self.date_picker_purchase.date = None
         self.txtPartName.text = ""
         self.txtPartNumber.text = ""
@@ -200,10 +200,14 @@ class AddNewParts(AddNewPartsTemplate):
         self.txtSellingPrice.text = ""
         self.txtSellingDiscountedPrice.text = ""
         self.txtReorderLevel.text = ""
+        self.btn_SaveAndNew.enabled = True
+
+    def clear_form_fields(self):
+        """Reset all form fields to blank/initial values"""
+        self.reset_view()
         self.drop_down_location.items = self.data.get("locations", [])
         self.drop_down_supplier.items = self.data.get("suppliers", [])
         self.refresh()
-        self.btn_SaveAndNew.enabled = True
 
     def btn_Close_click(self, **event_args):
         """This method is called when the button is clicked"""

@@ -161,6 +161,10 @@ class MonthlyPerformanceSchedule(MonthlyPerformanceScheduleTemplate):
         finally:
             self.btn_SaveAndNew.enabled = True
 
+    def reset_view(self):
+        self.clearForm()
+        self.drop_down_1.selected_value = None
+
     def clearForm(self, **event_args):
         self.date_picker_start.date = None
         self.date_picker_end.date = None

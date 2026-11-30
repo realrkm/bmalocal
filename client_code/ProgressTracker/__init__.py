@@ -327,8 +327,52 @@ class ProgressTracker(ProgressTrackerTemplate):
         if entity_id is None or str(entity_id) == str(selected_id):
             self.refresh_selected_job_card(force_server=True)
 
+    def _cleanup_realtime_and_timer(self):
+        self.timer_update.interval = 0
+        self.timer_update.enabled = False
+        try:
+            rt = getattr(anvil.js.window, "bmaRealtime", None)
+            if rt:
+                for tok in self._rt_tokens:
+                    rt.unsubscribe(tok)
+                if self._rt_conn_token:
+                    rt.offConnectionChange(self._rt_conn_token)
+        except Exception:
+            pass
+        self._rt_tokens = []
+        self._rt_conn_token = None
+
+    def reset_view(self):
+        """Reset UI inputs, labels, and status highlight on leave while keeping _job_bundles_lru warm."""
+        self._prewarm_seq = getattr(self, "_prewarm_seq", 0) + 1
+        self._modals_cache = {}
+        self._modals_cache_job_id = None
+        self._prewarmed_modals = {}
+        self.txtJobCardRef.text = ""
+        self.drop_down_JobCardRefDetails.items = []
+        self.drop_down_JobCardRefDetails.selected_value = None
+        for attr in (
+            "label_MakeAndModel",
+            "label_Mileage",
+            "label_RegNo",
+            "label_date_received",
+            "label_Owner",
+            "label_Phone",
+            "label_Due",
+            "label_Paid",
+            "label_Discount",
+            "label_Balance",
+        ):
+            lbl = getattr(self, attr, None)
+            if lbl is not None:
+                lbl.text = ""
+        if hasattr(self, "text_area_1"):
+            self.text_area_1.text = ""
+            self.text_area_1.visible = False
+        self.set_progress_state(None)
+
     def form_show(self, **event_args):
-        self.form_hide()
+        self._cleanup_realtime_and_timer()
         try:
             rt = getattr(anvil.js.window, "bmaRealtime", None)
             if rt:
@@ -354,19 +398,8 @@ class ProgressTracker(ProgressTrackerTemplate):
                 pass
 
     def form_hide(self, **event_args):
-        self.timer_update.interval = 0
-        self.timer_update.enabled = False
-        try:
-            rt = getattr(anvil.js.window, "bmaRealtime", None)
-            if rt:
-                for tok in self._rt_tokens:
-                    rt.unsubscribe(tok)
-                if self._rt_conn_token:
-                    rt.offConnectionChange(self._rt_conn_token)
-        except Exception:
-            pass
-        self._rt_tokens = []
-        self._rt_conn_token = None
+        self._cleanup_realtime_and_timer()
+        self.reset_view()
 
     def timer_update_tick(self, **event_args):
         self.refresh_selected_job_card(force_server=True)

@@ -513,30 +513,130 @@
     // DATA LOADING
     // ===========================
 
+    const BOOTSTRAP_CACHE_KEY = 'bma_selfservice_bootstrap_v1';
+
+    function applyPartsTaxonomy(serverData) {
+        if (!Array.isArray(serverData)) return;
+        state.parts = serverData.map(item => ({
+            name: item.Name,
+            category: item.Category,
+            partNo: item.PartNo || item.Name
+        }));
+        const uniqueCategories = [...new Set(serverData.map(item => item.Category))];
+        state.categories = uniqueCategories.map(catName => {
+            const config = categoryConfig[catName] || { icon: '📦', color: 'bg-gray' };
+            return {
+                id: catName.toLowerCase().replace(/\s+/g, '-'),
+                name: catName,
+                icon: config.icon,
+                color: config.color
+            };
+        });
+    }
+
+    function applyJobcardsByStatus(jobcardsData) {
+        if (!Array.isArray(jobcardsData)) return;
+        state.activeServices = jobcardsData.map(card => ({
+            no:          card.id,
+            date:        card.ReceivedDate,
+            tech:        card.Technician,
+            jobcardref:  card.JobCardRef,
+            instruction: card.Instruction,
+            workDone:    card.workDone || '',
+            status:      card.status === 'Checked In'     ? 'Checked-In'     :
+                card.status === 'Create Quote'  ? 'Create Quote'  :
+                card.status === 'Confirm Quote' ? 'Confirm Quote' :
+                card.status === 'In Service'    ? 'In-Service'    :
+                card.status
+        }));
+    }
+
+    function applyBootstrapPayload(boot) {
+        if (!boot || typeof boot !== 'object') return false;
+        applyPartsTaxonomy(boot.parts_taxonomy);
+        applyJobcardsByStatus(boot.jobcards_by_status);
+        state.technicians = Array.isArray(boot.technicians) ? boot.technicians : [];
+        return true;
+    }
+
+    function saveBootstrapCache(boot) {
+        try {
+            if (boot && typeof boot === 'object') {
+                window.sessionStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(boot));
+            }
+        } catch (_err) {
+            // Ignore storage quota / private mode errors
+        }
+    }
+
+    function readBootstrapCache() {
+        try {
+            const raw = window.sessionStorage.getItem(BOOTSTRAP_CACHE_KEY);
+            return raw ? JSON.parse(raw) : null;
+        } catch (_err) {
+            return null;
+        }
+    }
+
+    function startBackgroundSync() {
+        if (state.autoRefreshInterval) {
+            clearInterval(state.autoRefreshInterval);
+        }
+        state.autoRefreshInterval = setInterval(async () => {
+            if (state.currentView === 'home') {
+                await loadActiveServices();
+                if (!state.serviceHistoryOpen) {
+                    render();
+                }
+            }
+        }, 60000);
+
+        if (window.bmaRealtime && typeof window.bmaRealtime.subscribe === 'function') {
+            const refreshHomeLive = async () => {
+                await loadActiveServices();
+                if (state.currentView === 'home' && !state.serviceHistoryOpen) {
+                    render();
+                }
+            };
+            window.bmaRealtime.subscribe('jobcards', refreshHomeLive);
+            window.bmaRealtime.subscribe('technician_portal', refreshHomeLive);
+        }
+    }
+
     async function init() {
         try {
-
-            await loadCarPartCategories();
-            await loadActiveServices();
-            await loadTechnicians();
-
             setupListeners();
-            render();
 
-            // Clear any existing interval
-            if (state.autoRefreshInterval) {
-                clearInterval(state.autoRefreshInterval);
+            // 1. Zero-RPC instant path when Launcher preloaded SelfService bootstrap in 1 login call
+            const preloaded = window._bmaSelfServiceBootstrap;
+            if (preloaded && typeof preloaded === 'object') {
+                window._bmaSelfServiceBootstrap = null;
+                applyBootstrapPayload(preloaded);
+                saveBootstrapCache(preloaded);
+                render();
+                startBackgroundSync();
+                return;
             }
 
-            // Auto-refresh every minute
-            state.autoRefreshInterval = setInterval(async () => { 
-                if (state.currentView === 'home') {
-                    await loadActiveServices();
-                    if (!state.serviceHistoryOpen) {
-                        render();
-                    }
-                }
-            }, 60000);
+            // 2. Warm reload fast paint (<3ms) from sessionStorage before silent single-RPC refresh
+            const cachedBoot = readBootstrapCache();
+            if (cachedBoot) {
+                applyBootstrapPayload(cachedBoot);
+            }
+            render();
+
+            const freshBoot = await anvil.call(mainContent, 'get_self_service_bootstrap');
+            if (applyBootstrapPayload(freshBoot)) {
+                saveBootstrapCache(freshBoot);
+            } else {
+                await Promise.all([
+                    loadCarPartCategories(),
+                    loadActiveServices(),
+                    loadTechnicians()
+                ]);
+            }
+            render();
+            startBackgroundSync();
 
         } catch (e) { 
             console.error("Initialization Error:", e);
@@ -558,23 +658,7 @@
                 throw new Error("Server did not return a list. Check server logs.");
             }
 
-            state.parts = serverData.map(item => ({
-                name: item.Name,
-                category: item.Category,
-                partNo: item.PartNo || item.Name
-            }));
-
-            const uniqueCategories = [...new Set(serverData.map(item => item.Category))];
-
-            state.categories = uniqueCategories.map(catName => {
-                const config = categoryConfig[catName] || { icon: '📦', color: 'bg-gray' };
-                return {
-                    id: catName.toLowerCase().replace(/\s+/g, '-'),
-                    name: catName,
-                    icon: config.icon,
-                    color: config.color
-                };
-            });
+            applyPartsTaxonomy(serverData);
         } catch (e) { 
             console.error("Car Part Categorization Error:", e);
             if (e && e.args) {
@@ -593,19 +677,7 @@
             if (!Array.isArray(jobcardsData)) {
                 throw new Error('Invalid data format received');
             }
-            state.activeServices = jobcardsData.map(card => ({
-                no:          card.id,
-                date:        card.ReceivedDate,
-                tech:        card.Technician,
-                jobcardref:  card.JobCardRef,
-                instruction: card.Instruction,
-                workDone:    card.workDone || '',
-                status:      card.status === 'Checked In'     ? 'Checked-In'     :
-                    card.status === 'Create Quote'  ? 'Create Quote'  :
-                    card.status === 'Confirm Quote' ? 'Confirm Quote' :
-                    card.status === 'In Service'    ? 'In-Service'    :
-                    card.status
-            }));
+            applyJobcardsByStatus(jobcardsData);
         } catch (error) {
             console.error('Error loading active services:', error);
             state.activeServices = [];

@@ -386,10 +386,8 @@ class InterimQuotation(InterimQuotationTemplate):
     def deleteFile(self, jobCardID, docType):
         anvil.server.call("deleteFile", jobCardID, docType)
 
-    def clear_form_fields(self):
-        """Helper function to clear all form fields after saving"""
-
-        # Reset text fields
+    def reset_view(self):
+        """Reset all input fields and draft rows in memory without server calls."""
         self.txtCustomerName.text = ""
         self.txtMakeAndModel.text = ""
         self.txtChassis.text = ""
@@ -401,33 +399,30 @@ class InterimQuotation(InterimQuotationTemplate):
         self.text_box_searchPartNo.text = ""
         self.txtQuantity.text = ""
         self.txtSellingPrice.text = ""
-    
-        # Reset labels
         self.lbl_ID.text = ""
         self.lbl_PartNumber.text = ""
         self.lbl_PartName.text = ""
-    
-        # Reset dropdowns
         self.drop_down_CustomerDetails.items = []
         self.drop_down_CustomerDetails.selected_value = None
         self.drop_down_selectPart.items = []
         self.drop_down_selectPart.selected_value = None
-        self.drop_down_CheckInstaff.items = ModGetData.getInterimStaffCached()
+        cached_staff = ModCache.get_cached("interim_staff")
+        if cached_staff is not None:
+            self.drop_down_CheckInstaff.items = cached_staff
         self.drop_down_CheckInstaff.selected_value = None
-        self._customer_jc_cache.clear()
-    
-        # Reset date pickers
         self.date_picker_1.date = None
-    
-        # Clear repeating panel
         self.repeating_panel_assigned_parts.items = []
-
-        #Clear hidden components
         self.txt_CustomerID.text = ""
         self.txt_MakeAndModel.text = ""
         self.txt_Chassis.text = ""
         self.date_Received.date = None
         self.txt_OldJobCardID.text = ""
+
+    def clear_form_fields(self):
+        """Helper function to clear all form fields after saving"""
+        self.reset_view()
+        self.drop_down_CheckInstaff.items = ModGetData.getInterimStaffCached()
+        self._customer_jc_cache.clear()
 
         # Refresh form display
         self.refresh()

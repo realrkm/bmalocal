@@ -158,24 +158,51 @@ def get_user_permissions(role_id):
         return permissions
 
 
+def _serialize_user_dict(user, fallback_role_id=None):
+    """Convert an Anvil User Row or dict into a plain JSON dict without iterating LiveObject keys."""
+    if user is None:
+        return None
+    if isinstance(user, dict):
+        return {
+            "email": user.get("email"),
+            "role_id": user.get("role_id") if user.get("role_id") is not None else fallback_role_id,
+        }
+    try:
+        email = user["email"]
+    except Exception:
+        email = None
+    try:
+        resolved_role_id = user["role_id"]
+    except Exception:
+        resolved_role_id = fallback_role_id
+    return {
+        "email": email,
+        "role_id": resolved_role_id,
+    }
+
+
 @anvil.server.callable()
-def get_user_session_context(role_id=None, *args, **kwargs):
-    """Combined bootstrap endpoint returning authenticated user and permissions in a single round-trip."""
+def get_user_session_context(role_id=None, include_bootstrap=False, *args, **kwargs):
+    """Combined bootstrap endpoint returning plain-dict user, permissions, and optional view bootstrap in 1 RPC."""
     user = anvil.users.get_user()
-    if role_id is None and user:
-        try:
-            role_id = user["role_id"]
-        except Exception:
-            role_id = None
+    user_dict = _serialize_user_dict(user, fallback_role_id=role_id)
+    if role_id is None and user_dict is not None:
+        role_id = user_dict.get("role_id")
 
     permissions = get_user_permissions(role_id)
     is_technician = bool(permissions.get("TECHNICIAN PORTAL", {}).get("main", False))
 
-    return {
-        "user": user,
+    response = {
+        "user": user_dict,
         "permissions": permissions,
         "is_technician": is_technician,
     }
+    if include_bootstrap and user_dict is not None:
+        if is_technician:
+            response["self_service_bootstrap"] = get_self_service_bootstrap()
+        else:
+            response["notifications"] = fetch_all_dashboard_notifications(user_dict)
+    return response
 
 
 # *************************************************** Edit User Account Section ************************************

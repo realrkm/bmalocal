@@ -26,6 +26,7 @@ class Inventory(InventoryTemplate):
 
         # Defer loading the subform until after the form is attached
         self.set_event_handler("show", self.form_show)
+        self.set_event_handler("hide", self.form_hide)
 
     def _build_subform(self, key):
         if key == "AddNewParts":
@@ -127,11 +128,38 @@ class Inventory(InventoryTemplate):
                     if self._first_visible is None:
                         self._first_visible = tab_key
 
+    def _reset_subform(self, key):
+        comp = (getattr(self, "_subforms", None) or {}).get(key)
+        if comp is None:
+            return
+        for fn_name in ("reset_view", "clear_form_fields"):
+            fn = getattr(comp, fn_name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
+                return
+
+    def reset_view(self):
+        """Reset active Inventory subform inputs and restore default first authorized tab."""
+        active_key = getattr(self, "_active_key", None)
+        if active_key:
+            self._reset_subform(active_key)
+        if self._initial_subform_loaded and self._first_visible:
+            self.show_clicked_button(self._first_visible)
+
+    def form_hide(self, **event_args):
+        self.reset_view()
+
     def _activate_subform(self, key, btn, label_text, full_width=False):
-        if getattr(self, "_active_key", None) == key and len(self.card_2.get_components()) > 0:
+        prev_key = getattr(self, "_active_key", None)
+        if prev_key == key and len(self.card_2.get_components()) > 0:
             self.highlight_active_button(label_text)
             btn.background = "#000000"
             return
+        if prev_key and prev_key != key:
+            self._reset_subform(prev_key)
         self.highlight_active_button(label_text)
         btn.background = "#000000"
         inst = self._get_or_create_subform(key)

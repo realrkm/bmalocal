@@ -41,6 +41,13 @@ class CarPartsUsed(CarPartsUsedTemplate):
         except Exception:
             pass
 
+    def reset_view(self):
+        self.txtJobCardRef.text = ""
+        self.drop_down_JobCardRefDetails.items = []
+        self.drop_down_JobCardRefDetails.selected_value = None
+        self.txtSearchPart.text = ""
+        self.repeating_panel_1.items = []
+
     def form_hide(self, **event_args):
         self._unsubscribe_realtime()
 

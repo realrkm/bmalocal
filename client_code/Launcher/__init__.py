@@ -12,6 +12,39 @@ from anvil.js.window import navigator
 _PERMS_STORAGE_KEY = "bma_user_permissions_cache_v1"
 
 
+def _extract_user_dict(user):
+    """Extract plain {'email', 'role_id'} dict without iterating an Anvil LiveObject Row."""
+    if user is None:
+        return None
+    if isinstance(user, dict):
+        return {"email": user.get("email"), "role_id": user.get("role_id")}
+    try:
+        email = user["email"]
+    except Exception:
+        email = None
+    try:
+        role_id = user["role_id"]
+    except Exception:
+        role_id = None
+    return {"email": email, "role_id": role_id}
+
+
+def _prewarm_while_logging_in():
+    """Preload hero assets and pre-import target form modules while the login modal is open."""
+    try:
+        img_cls = getattr(anvil.js.window, "Image", None)
+        if img_cls:
+            img = img_cls()
+            img.src = "_/theme/BMAAutoAccessories.png"
+    except Exception:
+        pass
+    try:
+        from .. import Main as _m  # noqa: F401
+        from .. import SelfService as _s  # noqa: F401
+    except Exception:
+        pass
+
+
 def _read_cached_permissions(email, role_id):
     """Read cached permissions from browser sessionStorage if email & role_id match."""
     if not email or role_id is None:
@@ -50,62 +83,82 @@ class Launcher(LauncherTemplate):
         self.init_components(**properties)
 
         # Any code you write here will run before the form opens.
-        anvil.js.call('replaceBanner')
-        while anvil.users.get_user() is None:
-            anvil.users.login_with_form()
+        anvil.js.call("replaceBanner")
         user = anvil.users.get_user()
-        email = None
-        role_id = None
-        try:
-            email = user["email"] if user else None
-            role_id = user["role_id"] if user else None
-        except Exception:
-            pass
+        if user is None:
+            try:
+                anvil.js.window.setTimeout(_prewarm_while_logging_in, 0)
+            except Exception:
+                pass
+            while user is None:
+                user = anvil.users.login_with_form() or anvil.users.get_user()
 
-        # Fast path: hydrate immediately from sessionStorage if available, then
-        # let Main silently verify/refresh permissions in the background.
+        user_dict = _extract_user_dict(user)
+        email = user_dict.get("email") if user_dict else None
+        role_id = user_dict.get("role_id") if user_dict else None
+
+        # Fast path: hydrate in <1ms from sessionStorage (0 server RPCs in Launcher!)
         cached = _read_cached_permissions(email, role_id)
         hydrated_from_cache = False
-        context = None
+        self_service_bootstrap = None
+        initial_notifications = None
+
         if cached:
             self.permissions = cached.get("permissions", {})
             is_technician = bool(cached.get("is_technician"))
             hydrated_from_cache = True
         else:
-            # Fetch user profile and permissions in a single combined round-trip
+            # Cold session: fetch user, permissions, AND target form bootstrap in 1 silent RPC
+            context = None
             try:
-                context = anvil.server.call("get_user_session_context")
+                with anvil.server.no_loading_indicator:
+                    context = anvil.server.call_s("get_user_session_context", role_id, True)
             except Exception:
                 context = None
 
-            if context:
+            if isinstance(context, dict):
                 self.permissions = context.get("permissions", {})
-                user = context.get("user") or user
+                ctx_user = context.get("user")
+                if ctx_user:
+                    user_dict = _extract_user_dict(ctx_user)
+                    email = user_dict.get("email") or email
+                    role_id = user_dict.get("role_id") if user_dict.get("role_id") is not None else role_id
+                self_service_bootstrap = context.get("self_service_bootstrap")
+                initial_notifications = context.get("notifications")
             else:
-                # Fallback: attempt single fetch with defensive role_id extraction
                 try:
-                    role_id = user.get("role_id") if isinstance(user, dict) else (user["role_id"] if user else None)
-                    self.permissions = anvil.server.call("get_user_permissions", role_id) if role_id else {}
+                    with anvil.server.no_loading_indicator:
+                        self.permissions = anvil.server.call_s("get_user_permissions", role_id) if role_id else {}
                 except Exception:
                     self.permissions = {}
 
             is_technician = (
-                (context and context.get("is_technician"))
+                bool(context and context.get("is_technician"))
                 or bool(self.permissions.get("TECHNICIAN PORTAL", {}).get("main"))
             )
             _write_cached_permissions(email, role_id, self.permissions, is_technician)
 
-        if is_technician:
-            open_form('SelfService')
+        try:
             user_agent = navigator.userAgent
-            # Defer analytics call so it does not block the form transition
-            anvil.js.window.setTimeout(lambda: anvil.server.call_s('get_stats', user_agent), 4000)
-            return
-        else:
-            open_form(
-                "Main",
-                permissions=self.permissions,
-                user=user,
-                revalidate_permissions=hydrated_from_cache,
+            anvil.js.window.setTimeout(
+                lambda: anvil.server.call_s("get_stats", user_agent),
+                4000,
             )
+        except Exception:
+            pass
+
+        if is_technician:
+            from ..SelfService import SelfService
+            open_form(SelfService(bootstrap_data=self_service_bootstrap))
+            return
+
+        from ..Main import Main
+        open_form(
+            Main(
+                permissions=self.permissions,
+                user=user_dict,
+                revalidate_permissions=hydrated_from_cache,
+                initial_notifications=initial_notifications,
+            )
+        )
         

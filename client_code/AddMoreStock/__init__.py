@@ -137,22 +137,26 @@ class AddMoreStock(AddMoreStockTemplate):
         else:
             Notification("No records found for the entered part detail.", title="Not Found", style="danger", timeout=3).show()
 
-    def clear_form_fields(self):
-        """Reset all fields after saving"""
+    def reset_view(self):
+        """Reset all fields in memory without triggering server calls or stealing focus."""
         self.date_picker_1.date = None
         self.text_box_searchPartNo.text = ""
         self.drop_down_selectPart.items = []
         self.drop_down_selectPart.selected_value = None
+        self.drop_down_selectSupplier.selected_value = None
         self.txt_NoOfUnits.text = ""
         self.txt_UnitCost.text = ""
         self.repeating_panel_1.items = []
+        self.btn_SaveAndNew.enabled = True
+
+    def clear_form_fields(self):
+        """Reset all fields after saving"""
+        self.reset_view()
         lookups = ModGetData.getLocationAndSupplier()
         self.drop_down_selectSupplier.items = (lookups or {}).get("suppliers", [])
         self.drop_down_selectSupplier.selected_value = None
         # Put cursor back on search box for next entry
         self.text_box_searchPartNo.focus()
-
         self.refresh()
-        self.btn_SaveAndNew.enabled = True
 
    

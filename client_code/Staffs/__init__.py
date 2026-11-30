@@ -95,9 +95,15 @@ class Staffs(StaffsTemplate):
         # Clear form
         self.clear_form_fields()
 
+    def reset_view(self):
+        """Reset all input fields in memory without stealing focus."""
+        self.txt_name.text = ""
+        self.txt_phone.text = ""
+        self.btn_SaveAndNew.enabled = True
+
     def clear_form_fields(self):
         """Helper function to clear all form fields after saving"""
-        self.txt_name.text = ""
+        self.reset_view()
         self.txt_phone.text = ""
         
         # Reset focus to the first field

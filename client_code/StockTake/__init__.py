@@ -63,6 +63,15 @@ class StockTake(StockTakeTemplate):
             except Exception:
                 self._open_tip_if_needed()
 
+    def reset_view(self):
+        """Clear scanned stocktake draft rows and input field on leave."""
+        self.txt_BarcodePartNo.text = ""
+        self.repeating_panel_1.items = []
+        try:
+            self._reset_file_uploader()
+        except Exception:
+            pass
+
     def form_hide(self, **event_args):
         """Clean up when form closes"""
         try:
@@ -71,6 +80,7 @@ class StockTake(StockTakeTemplate):
             window.display_result = None
         except Exception:
             pass
+        self.reset_view()
 
     def button_start_click(self, **event_args):
         """Start scanner when button is clicked"""

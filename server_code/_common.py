@@ -304,8 +304,21 @@ def publish_realtime_event(topic: str, action: str = "updated", entity_id=None, 
     if not topic or not isinstance(topic, str):
         return False
     clean_topic = topic.strip()
-    if clean_topic in ("jobcards", "contacts", "payments"):
+    if clean_topic in ("jobcards", "payments"):
         invalidate_lookup_cache("tracker_search_index")
+    elif clean_topic == "contacts":
+        invalidate_lookup_cache(
+            "tracker_search_index",
+            "self_service_technicians",
+            "defects_staff_names",
+            "toolkits",
+        )
+    elif clean_topic == "inventory":
+        invalidate_lookup_cache(
+            "self_service_parts_taxonomy",
+            "dashboard_pricing_alert",
+        )
+        invalidate_lookup_cache_prefix("price_catalogue:", "stock_balance:")
     if actor is None:
         try:
             user = anvil.users.get_user()

@@ -16,15 +16,25 @@ _BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 
 
 class SelfService(SelfServiceTemplate):
-    def __init__(self, **properties):
+    def __init__(self, bootstrap_data=None, **properties):
         # Set Form properties and Data Bindings.
         self.init_components(**properties)
 
         # Any code you write here will run before the form opens.
-        anvil.js.call('replaceBanner')       
-        
+        self._bootstrap_data = bootstrap_data
+        try:
+            setattr(anvil.js.window, "_bmaSelfServiceBootstrap", bootstrap_data)
+        except Exception:
+            pass
+        anvil.js.call("replaceBanner")
+
     def get_self_service_bootstrap(self):
-        return anvil.server.call("get_self_service_bootstrap")
+        preloaded = getattr(self, "_bootstrap_data", None)
+        if preloaded is not None:
+            self._bootstrap_data = None
+            return preloaded
+        with anvil.server.no_loading_indicator:
+            return anvil.server.call_s("get_self_service_bootstrap")
 
     def getCarPartNamesAndCategory(self):
         return anvil.server.call('getCarPartNamesAndCategory')
@@ -183,9 +193,14 @@ class SelfService(SelfServiceTemplate):
 
     def logoutUser(self):
         try:
-            import anvil.js
+            setattr(anvil.js.window, "_bmaSelfServiceBootstrap", None)
+            anvil.js.window.sessionStorage.removeItem("bma_user_permissions_cache_v1")
+            anvil.js.window.sessionStorage.removeItem("bma_selfservice_bootstrap_v1")
+        except Exception:
+            pass
+        try:
             anvil.js.call("disconnectWtChat")
         except Exception:
             pass
-        open_form('LogoutBackground')
+        open_form("LogoutBackground")
         anvil.users.logout()

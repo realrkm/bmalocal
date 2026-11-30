@@ -183,7 +183,7 @@ class Settings(SettingsTemplate):
             btn.background = "#000000"
             return
         if prev_key and prev_key != key:
-            self._reset_subform(prev_key)
+            Settings._reset_subform(self, prev_key)
         self.highlight_active_button(key)
         btn.background = "#000000"
         self.card_2.visible = True

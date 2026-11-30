@@ -1971,6 +1971,70 @@ def saveConfirmationDetails(jobCardId, remarks, signature, dateCompleted, verify
     publish_realtime_event("jobcards", "confirmed", entity_id=jobCardId)
 
 
+def _fetch_verify_task_checklist_with_cursor(cursor, jobCardId):
+    try:
+        cursor.execute(
+            """
+            SELECT
+                (
+                    SELECT FieldsJSON
+                    FROM tbl_technicianinspectionchecklist
+                    WHERE JobCardRefID = %s AND ItemCode = 'F1'
+                    LIMIT 1
+                ),
+                (
+                    SELECT MAX(UpdatedAt)
+                    FROM tbl_technicianinspectionchecklist
+                    WHERE JobCardRefID = %s
+                )
+            """,
+            (jobCardId, jobCardId),
+        )
+        row = cursor.fetchone()
+        if not row or (row[0] is None and row[1] is None):
+            return None
+
+        raw = row[0]
+        data = (
+            json.loads(raw)
+            if isinstance(raw, (str, bytes))
+            else raw
+            if raw is not None
+            else {}
+        )
+        if isinstance(data, list):
+            verify_fields = {}
+            field_aliases = {
+                "date_picker_next_service": "next_service_date",
+                "txt_next_service_mileage": "next_service_mileage",
+                "date_picker_time_start": "time_start",
+                "date_picker_time_end": "time_end",
+                "txt_efficiency": "efficiency",
+            }
+            for field in data:
+                if not isinstance(field, dict):
+                    raise ValueError("Saved Final Quality checklist is invalid.")
+                name = field.get("name")
+                if not isinstance(name, str) or "value" not in field:
+                    raise ValueError("Saved Final Quality checklist is invalid.")
+                verify_fields[field_aliases.get(name, name)] = field["value"]
+            data = verify_fields
+        if (
+            isinstance(data, dict)
+            and row[1] is not None
+            and not data.get("time_start")
+        ):
+            data = dict(data)
+            data["time_start"] = (
+                row[1].isoformat()
+                if hasattr(row[1], "isoformat")
+                else str(row[1])
+            )
+        return data
+    except mysql.connector.Error:
+        return None
+
+
 @anvil.server.callable()
 def getVerifyTaskChecklist(jobCardId):
     """Fetch saved Final Quality & Handover JSON for a job card if it exists."""
@@ -1978,67 +2042,7 @@ def getVerifyTaskChecklist(jobCardId):
     if type(jobCardId) is not int or jobCardId <= 0:
         raise ValueError("Invalid job card ID.")
     with db_cursor() as cursor:
-        try:
-            cursor.execute(
-                """
-                SELECT
-                    (
-                        SELECT FieldsJSON
-                        FROM tbl_technicianinspectionchecklist
-                        WHERE JobCardRefID = %s AND ItemCode = 'F1'
-                        LIMIT 1
-                    ),
-                    (
-                        SELECT MAX(UpdatedAt)
-                        FROM tbl_technicianinspectionchecklist
-                        WHERE JobCardRefID = %s
-                    )
-                """,
-                (jobCardId, jobCardId),
-            )
-            row = cursor.fetchone()
-            if not row or (row[0] is None and row[1] is None):
-                return None
-
-            raw = row[0]
-            data = (
-                json.loads(raw)
-                if isinstance(raw, (str, bytes))
-                else raw
-                if raw is not None
-                else {}
-            )
-            if isinstance(data, list):
-                verify_fields = {}
-                field_aliases = {
-                    "date_picker_next_service": "next_service_date",
-                    "txt_next_service_mileage": "next_service_mileage",
-                    "date_picker_time_start": "time_start",
-                    "date_picker_time_end": "time_end",
-                    "txt_efficiency": "efficiency",
-                }
-                for field in data:
-                    if not isinstance(field, dict):
-                        raise ValueError("Saved Final Quality checklist is invalid.")
-                    name = field.get("name")
-                    if not isinstance(name, str) or "value" not in field:
-                        raise ValueError("Saved Final Quality checklist is invalid.")
-                    verify_fields[field_aliases.get(name, name)] = field["value"]
-                data = verify_fields
-            if (
-                isinstance(data, dict)
-                and row[1] is not None
-                and not data.get("time_start")
-            ):
-                data = dict(data)
-                data["time_start"] = (
-                    row[1].isoformat()
-                    if hasattr(row[1], "isoformat")
-                    else str(row[1])
-                )
-            return data
-        except mysql.connector.Error:
-            return None
+        return _fetch_verify_task_checklist_with_cursor(cursor, jobCardId)
 
 
 # ***************************************************Transition jobcards from 'Ready for Pickup' to 'Complete' Section ************************************
@@ -2153,6 +2157,248 @@ def get_progress_tracker_modals_batch(job_ids):
     return bundles
 
 
+_ALLOWED_WORKFLOW_ACTIONS = frozenset({
+    "TECHNICIAN REVIEW",
+    "CREATE QUOTE",
+    "CONFIRM QUOTE",
+    "IN SERVICE",
+    "VERIFY TASK",
+    "ISSUE INVOICE",
+})
+
+
+def _validate_workflow_action(action_key):
+    if not isinstance(action_key, str):
+        raise ValueError("Invalid workflow action.")
+    normalized = action_key.strip().upper()
+    if normalized not in _ALLOWED_WORKFLOW_ACTIONS:
+        raise ValueError("Invalid workflow action.")
+    return normalized
+
+
+def _fetch_workflow_form_bootstrap_with_cursor(cursor, job_id, action_key):
+    cursor.execute(
+        """
+        SELECT
+            j.ID,
+            j.JobCardRef,
+            j.ClientInstruction,
+            j.Notes,
+            j.Status,
+            tech.Fullname
+        FROM tbl_jobcarddetails j
+        LEFT JOIN tbl_pendingassignedjobs paj ON paj.JobCardRefID = j.ID
+        LEFT JOIN tbl_technicians tech ON tech.ID = paj.TechnicianID
+        WHERE j.ID = %s
+        LIMIT 1
+        """,
+        (job_id,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        return None
+
+    jid, job_ref, raw_instr, raw_notes, status_val, tech_name = row
+    bundle = {
+        "job_id": jid,
+        "action": action_key,
+        "job_ref_items": [(job_ref, {"ID": jid, "JobCardRef": job_ref})],
+        "instructions": _clean_work_done_text(raw_instr),
+        "tech_notes": _clean_work_done_text(raw_notes),
+        "status": status_val,
+        "assigned_technician": tech_name or "",
+    }
+
+    if action_key == "TECHNICIAN REVIEW":
+        bundle["staff_items"] = _get_cached_staff_and_technician_names(cursor=cursor)
+    elif action_key == "CREATE QUOTE":
+        cursor.execute(
+            """
+            SELECT
+                ID,
+                TechnicianPortalRequestedParts,
+                Defects,
+                PricedDefectsList,
+                RequestedParts,
+                PreparedByStaff
+            FROM tbl_techniciandefectsandrequestedparts
+            WHERE JobCardRefID = %s
+            """,
+            (jid,),
+        )
+        defect_rows = cursor.fetchall() or []
+        dup_entries = [
+            {
+                "ID": r[0],
+                "JobCardRef": job_ref,
+                "TechnicianRequestedParts": r[1],
+                "Defects": r[2],
+                "PricedDefects": r[3],
+                "RequestedParts": str(r[4]),
+                "CreatedBy": r[5],
+            }
+            for r in defect_rows
+        ]
+        first_def = defect_rows[0] if defect_rows else None
+        bundle["duplicate_count"] = len(dup_entries)
+        bundle["duplicate_entries"] = dup_entries
+        bundle["defects"] = _clean_work_done_text(first_def[2]) if first_def else ""
+        bundle["priced_defects"] = _clean_work_done_text(first_def[3]) if first_def else ""
+        bundle["requested_parts"] = _clean_work_done_text(first_def[4]) if first_def else ""
+    elif action_key == "CONFIRM QUOTE":
+        cursor.execute(
+            """
+            SELECT Defects, PricedDefectsList, RequestedParts
+            FROM tbl_techniciandefectsandrequestedparts
+            WHERE JobCardRefID = %s
+            LIMIT 1
+            """,
+            (jid,),
+        )
+        def_row = cursor.fetchone()
+        bundle["defects"] = _clean_work_done_text(def_row[0]) if def_row else ""
+        bundle["priced_defects"] = _clean_work_done_text(def_row[1]) if def_row else ""
+        bundle["requested_parts"] = _clean_work_done_text(def_row[2]) if def_row else ""
+
+        cursor.execute(
+            """
+            SELECT Item, Part_No, QuantityIssued, Amount
+            FROM tbl_quotationpartsandservicesfeedback
+            WHERE AssignedJobID = %s
+            ORDER BY ID
+            """,
+            (jid,),
+        )
+        part_rows = cursor.fetchall() or []
+        if not part_rows:
+            cursor.execute(
+                """
+                SELECT Item, Part_No, QuantityIssued, Amount
+                FROM tbl_quotation
+                WHERE AssignedJobID = %s
+                ORDER BY ID
+                """,
+                (jid,),
+            )
+            part_rows = cursor.fetchall() or []
+        bundle["assigned_parts"] = [
+            {
+                "Name": r[0],
+                "Number": r[1],
+                "Quantity": r[2],
+                "Amount": f"{float(r[3]):,.2f}",
+            }
+            for r in part_rows
+        ]
+    elif action_key == "IN SERVICE":
+        cursor.execute(
+            """
+            SELECT Defects, RequestedParts
+            FROM tbl_techniciandefectsandrequestedparts
+            WHERE JobCardRefID = %s
+            LIMIT 1
+            """,
+            (jid,),
+        )
+        def_row = cursor.fetchone()
+        bundle["defects"] = _clean_work_done_text(def_row[0]) if def_row else ""
+        bundle["requested_parts"] = _clean_work_done_text(def_row[1]) if def_row else ""
+
+        cursor.execute(
+            """
+            SELECT qf.Item, qf.QuantityIssued
+            FROM tbl_clientquotationfeedback cf
+            INNER JOIN tbl_quotationpartsandservicesfeedback qf
+                ON qf.ClientQuotationFeedbackID = cf.ID
+            WHERE cf.AssignedJobID = %s
+            ORDER BY qf.ID
+            """,
+            (jid,),
+        )
+        fb_rows = cursor.fetchall() or []
+        bundle["feedback_items"] = [{"Item": r[0], "Quantity": r[1]} for r in fb_rows]
+    elif action_key == "VERIFY TASK":
+        bundle["checklist"] = _fetch_verify_task_checklist_with_cursor(cursor, jid)
+    elif action_key == "ISSUE INVOICE":
+        cursor.execute(
+            """
+            SELECT Defects, RequestedParts
+            FROM tbl_techniciandefectsandrequestedparts
+            WHERE JobCardRefID = %s
+            LIMIT 1
+            """,
+            (jid,),
+        )
+        def_row = cursor.fetchone()
+        bundle["defects"] = _clean_work_done_text(def_row[0]) if def_row else ""
+        bundle["requested_parts"] = _clean_work_done_text(def_row[1]) if def_row else ""
+
+        cursor.execute(
+            """
+            SELECT
+                qf.Item,
+                qf.Part_No,
+                qf.QuantityIssued,
+                qf.Amount,
+                cpn.ID AS CarPartID
+            FROM tbl_quotationpartsandservicesfeedback qf
+            LEFT JOIN tbl_carpartnames cpn ON qf.Part_No = cpn.PartNo
+            WHERE qf.AssignedJobID = %s
+            ORDER BY qf.ID
+            """,
+            (jid,),
+        )
+        inv_rows = cursor.fetchall() or []
+        bundle["assigned_parts"] = [
+            {
+                "Name": r[0],
+                "Number": r[1],
+                "Quantity": r[2],
+                "Amount": f"{float(r[3]):,.2f}",
+                "CarPartID": r[4],
+            }
+            for r in inv_rows
+        ]
+
+    return bundle
+
+
+@anvil.server.callable()
+def get_workflow_form_bootstrap(job_id, action_key):
+    """Single-RPC, single-cursor bootstrap payload for any Workflow action modal."""
+    _get_current_user()
+    jid = _validate_positive_job_id(job_id)
+    action = _validate_workflow_action(action_key)
+    with db_cursor() as cursor:
+        return _fetch_workflow_form_bootstrap_with_cursor(cursor, jid, action)
+
+
+@anvil.server.callable()
+def get_workflow_forms_batch(specs):
+    """Batch-fetch bootstrap payloads for visible Workflow cards in one RPC and DB cursor."""
+    _get_current_user()
+    if not isinstance(specs, (list, tuple)):
+        raise ValueError("specs must be a list of workflow bootstrap requests.")
+    validated = []
+    seen = set()
+    for entry in specs[:18]:
+        if not isinstance(entry, dict):
+            raise ValueError("Each workflow batch spec must be a dict.")
+        jid = _validate_positive_job_id(entry.get("job_id"))
+        action = _validate_workflow_action(entry.get("action"))
+        if jid not in seen:
+            seen.add(jid)
+            validated.append((jid, action))
+    if not validated:
+        return {}
+
+    bundles = {}
+    with db_cursor() as cursor:
+        for jid, action in validated:
+            bundles[str(jid)] = _fetch_workflow_form_bootstrap_with_cursor(cursor, jid, action)
+    return bundles
+
+
 __all__ = [
     'getJobCardInstructions',
     'getJobCardTechNotes',
@@ -2198,6 +2444,8 @@ __all__ = [
     'get_tracker_search_index',
     'search_tracker_jobcards',
     'get_progress_tracker_modals_batch',
+    'get_workflow_form_bootstrap',
+    'get_workflow_forms_batch',
     'saveConfirmationDetails',
     'getVerifyTaskChecklist',
     'transitionreadyforpickuptocomplete',

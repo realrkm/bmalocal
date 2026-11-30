@@ -171,7 +171,7 @@ class Revision(RevisionTemplate):
             btn.background = "#000000"
             return
         if prev_key and prev_key != key:
-            self._reset_subform(prev_key)
+            Revision._reset_subform(self, prev_key)
         self.highlight_active_button(key)
         btn.background = "#000000"
         inst = self._get_or_create_subform(key)

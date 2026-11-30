@@ -766,25 +766,24 @@ def getStaffByID(valueID):
 @anvil.server.callable()
 def getStaffAndTechnicianNames():
     _get_current_user()
-    with db_cursor() as cursor:
-        # Use 'AS combined_name' to ensure both sides of the UNION have the same key
-        query = """
+
+    def _load():
+        with db_cursor() as cursor:
+            query = """
                 SELECT Staff AS combined_name FROM tbl_checkstaff WHERE IsArchived = FALSE
                 UNION ALL
                 SELECT Fullname AS combined_name FROM tbl_technicians WHERE IsArchived = FALSE
                 ORDER BY combined_name ASC
             """
-        cursor.execute(query)
-        result = cursor.fetchall()
-        
-        # Modern list comprehension that handles both DictCursor and TupleCursor
-        names = []
-        for r in result:
-            # If r is a dict, get 'combined_name'. If it's a tuple/list, get index 0.
-            val = r['combined_name'] if isinstance(r, dict) else r[0]
-            names.append((val, val))
-            
-        return names
+            cursor.execute(query)
+            result = cursor.fetchall()
+            names = []
+            for r in result:
+                val = r["combined_name"] if isinstance(r, dict) else r[0]
+                names.append((val, val))
+            return names
+
+    return list(cached_lookup("staff_and_technician_names", _load, ttl_seconds=300))
     
 # ***************************************************Duplicate Phone Number Details Section ************************************
 

@@ -311,6 +311,7 @@ def publish_realtime_event(topic: str, action: str = "updated", entity_id=None, 
             "tracker_search_index",
             "self_service_technicians",
             "defects_staff_names",
+            "staff_and_technician_names",
             "toolkits",
         )
     elif clean_topic == "inventory":

@@ -29,8 +29,9 @@ Keep operations strictly within these latency limits on standard workshop hardwa
 
 | User Operation | Max Acceptable Latency | Implementation Pattern |
 | :--- | :--- | :--- |
-| **Modal / Subform Open (Cached / Pre-warmed)** | `< 16 ms` (`0` click RPCs) | Atomic single-RPC bundle + idle/hover pre-warmed form instances + in-place modal swap |
-| **Hub / Section / Recent Entity Switch** | `< 50 ms` | Lazy subform imports, bounded client LRU cache, and `_load_seq` stale-response guard |
+| **Post-Login Shell (`Launcher` -> `Main` / `SelfService`)** | `< 50 ms` warm (`0` blocking RPCs) / `1` silent RPC cold | `sessionStorage` stale-while-revalidate + `get_user_session_context(role_id, include_bootstrap=True)` + plain dict user |
+| **Modal / Subform Open (Cached / Pre-warmed)** | `< 16 ms` (`0` click RPCs) | Atomic single-RPC bundle (`get_workflow_forms_batch`, `include_modals=True`) + hover/idle pre-warmed form instances + in-place swap |
+| **Hub / Section / Recent Entity Switch** | `< 50 ms` | Cached hubs (`ModNavigation.prewarm_*`) with `reset_view()` on leave, `_subforms` cache, bounded LRU, `_load_seq` guard |
 | **Instant Search (Contacts / Reg / Part)** | `< 300 ms` | Indexed `LIKE 'prefix%'` or exact index lookups; speculative warm of `result[0]` |
 | **Job Card List Load** | `< 1000 ms` | Server-side pagination (`LIMIT %s OFFSET %s`); select specific columns, never `SELECT *` |
 | **Job Card Save / Status Transition** | `< 500 ms` | Single atomic transaction in `db_cursor()`, non-blocking `publish_realtime_event()` |
@@ -82,11 +83,13 @@ Keep operations strictly within these latency limits on standard workshop hardwa
 
 ## 6. Instant Form & Modal Loading Playbook (Server + Client)
 
-Use this checklist whenever optimizing slow or intermittently sluggish forms/modals (reference implementation: [job_cards.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/job_cards.py), [ProgressTracker/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/ProgressTracker/__init__.py), [JobCardForm/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/JobCardForm/__init__.py), [EditJobCard/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/EditJobCard/__init__.py)):
+Use this checklist whenever optimizing slow or intermittently sluggish forms/modals (reference implementation: [job_cards.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/server_code/job_cards.py), [Launcher/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/Launcher/__init__.py), [Workflow/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/Workflow/__init__.py), [ProgressTracker/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/ProgressTracker/__init__.py), [JobCardForm/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/JobCardForm/__init__.py), [EditJobCard/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/EditJobCard/__init__.py)):
 
 1. **Single-RPC, Single-Cursor Atomic Bootstrap**:
-   - Collapse multi-call form initializations (e.g., 7 sequential RPCs in `EditJobCard` or 2 serial RPCs in `ProgressTracker`) into **1 atomic server callable** executing under **1 `_get_current_user()` check and 1 `with db_cursor() as cursor:` checkout**.
+   - Collapse multi-call form initializations (e.g., 5–9 sequential RPCs across `Workflow` modals, 7 RPCs in `EditJobCard`, or startup routing + permissions + bootstrap in `Launcher`) into **1 atomic server callable** (`get_workflow_form_bootstrap`, `get_workflow_forms_batch`, `get_user_session_context(..., include_bootstrap=True)`, `get_progress_tracker_data(..., include_modals=True)`) executing under **1 `_get_current_user()` check and 1 `with db_cursor() as cursor:` checkout**.
+   - Never iterate Anvil `LiveObjectProxy` `Users` rows (`dict(user)`, `user.get(...)`, `hasattr(user, ...)`), which trigger synchronous `__anvil_iter_page__` RPCs; extract `user["email"]` and `user["role_id"]` directly into a plain dict.
    - Extract private `_fetch_*(cursor, ...)` helpers (never decorated with `@anvil.server.callable()`) so composite endpoints reuse the same cursor instead of calling other `@anvil.server.callable()` functions that re-authenticate and check out extra pool connections.
+   - Include foreign-key IDs directly in `LEFT JOIN` read payloads (e.g., `CarPartID` in `getQuotationConfirmationFeedback`) to eliminate N+1 lookup RPC loops during save (`Invoice.btn_Save_click`), and use `get_part_edit_details` + speculative `result[0]` warming instead of 3-RPC part selection chains.
    - Replace correlated subqueries with flat `LEFT JOIN`s and compute totals/statuses in Python from already-fetched rows rather than running duplicate `SUM(...)` queries.
    - Encode small binary images (e.g., staff/customer signatures) as inline `data:image/png;base64,...` strings instead of `anvil.BlobMedia` so rendering does not trigger extra `/_/downlink-media/...` HTTP requests.
 
@@ -100,8 +103,9 @@ Use this checklist whenever optimizing slow or intermittently sluggish forms/mod
 3. **Zero Cache-Miss Windows (LRU + Non-Destructive Refresh)**:
    - Keep a bounded client LRU cache (e.g., 8 recent entities) evicted per `entity_id` on `window.bmaRealtime` events.
    - Never clear `_modals_cache` or `_prewarmed_modals` *before* an in-flight background refresh for the same entity returns; swap atomically when the response arrives.
-   - Only invalidate caches when a modal closes with `value="updated"` (read-only closes return `False` and immediately re-prewarm that single modal).
-   - Use server `cached_lookup()` + client `ModCache` (`ModGetData`) for reference lists (technicians, staff, locations, suppliers, parts), invalidated on mutations via `invalidate_lookup_cache()` + `publish_realtime_event()`.
+   - Only invalidate caches when a modal closes with `value="updated"` (read-only/cancelled closes return `False` and immediately re-prewarm that single modal without rebuilding the parent screen).
+   - Separate **transient UI state** from **RAM data caches**: reset widget inputs/selections/tabs cleanly on navigation via `reset_view()` while preserving `ModCache`, `_bundle_cache`, `_entity_lru`, and `_subforms` in RAM.
+   - Use server `cached_lookup()` + client `ModCache` (`ModGetData`) for reference lists (`self_service_technicians`, `self_service_parts_taxonomy`, `dashboard_pricing_alert`, `staff_and_technician_names`, `defects_staff_names`, `toolkits`, `tracker_search_index`), invalidated on mutations via `invalidate_lookup_cache()` + `publish_realtime_event()`.
 
 4. **GPU Paint & Persistent Worker Rules**:
    - Avoid nested `backdrop-filter` blurs inside `.modal-content`, keep `.modal.fade` transitions disabled, avoid `body.modal-open` background flushes, and apply `contain: layout style;` to `.modal-dialog` / `.modal-content`.

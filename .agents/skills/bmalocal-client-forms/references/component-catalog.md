@@ -8,14 +8,14 @@ This document inventories the key forms, custom components, and navigation struc
 
 | Module / Form | Purpose | Key Components | Backing Server Callables |
 | :--- | :--- | :--- | :--- |
-| **`Main`** | Application shell, navigation drawer, status bar, user banner | `ColumnPanel`, `Link` (navigation items), `Button` (logout, walkie talkie) | `get_user_permissions`, `get_unread_notification_count` |
-| **`JobCard` / `JobCardForm`** | Vehicle intake, symptom recording, inspection checklists, status flow | `TextBox` (VIN, Plate), `DropDown` (Make/Model, Tech), `RepeatingPanel` (checklist) | `get_jobcard_details`, `save_job_card`, `update_job_status` |
-| **`Invoice` / `InvoiceForm`** | Billing, line items, VAT calculation, PDF generation | `DataGrid` (parts & labor), `Label` (totals), `Button` (Print/Download) | `generate_invoice`, `get_invoice_data`, `download_invoice_pdf` |
-| **`Contacts` / `Client`** | Customer, supplier, and technician directory | `TextBox` (search), `RepeatingPanel` (contact cards), `Button` (Add/Edit) | `search_contacts`, `save_client_contact`, `get_client_history` |
-| **`Booking`** | Workshop bay allocation & calendar | `Calendar`, `DropDown` (bays), `RepeatingPanel` (daily schedule) | `get_bookings`, `save_booking`, `cancel_booking` |
-| **`Workflow`** | Vehicle repair pipeline, technician queues | `ColumnPanel` (kanban stages: Draft, In-Service, QC, Done) | `get_workflow_stages`, `move_workflow_stage` |
-| **`ProgressTracker` / `ProgressTrackerMobileView`** | Real-time vehicle repair milestone display | Step progress indicator, status chips, timeline log | `get_vehicle_progress`, `get_progress_tracker_mobile` |
-| **`Inventory` / `PartsHub`** | Stock levels, location mapping, price catalogue | `DataGrid` (stock list), `TextBox` (barcode search) | `get_stock_balance`, `update_stock_quantity`, `search_parts` |
+| **`Launcher` / `SelfService`** | Post-login router & Technician Self-Service portal | Custom HTML + `theme/assets/selfservice.js` | `get_user_session_context(..., include_bootstrap=True)`, `get_self_service_bootstrap`, `saveOrUpdateTechnicianPortalDefectsAndRequestedParts` |
+| **`Main`** | Application shell, navigation drawer, notification bell, Walkie-Talkie | `ColumnPanel`, sidebar `Button`s (hover prewarm), `WalkieTalkieChat` | `get_user_session_context`, `get_notifications_and_alerts`, `ModNavigation.prewarm_*` |
+| **`JobCard` / `JobCardForm` / `EditJobCard`** | Vehicle intake, symptom recording, inspection checklists, in-place modal editing | `TextBox` (VIN, Plate), `DropDown` (Tech, Staff), `SignatureForm` | `get_jobcard_form_data`, `save_job_card_details`, `update_job_card_details` |
+| **`Workflow` + Stage Modals** (`TechnicianDefectsAndRequestedParts`, `Quote`, `DuplicateEntries`, `ConfirmQuote`, `InServiceForm`, `VerifyTask`, `Invoice`) | Repair pipeline dashboard, 3-up card grid (`ItemTemplate1`), zero-click-RPC stage modals | `DropDown` (Status, RegNo), `RepeatingPanel` (`ItemTemplate1`), `DataGrid` (assigned parts), `SignatureForm` | `get_all_jobcards_by_status`, `getTechnicianJobCards`, `get_workflow_form_bootstrap`, `get_workflow_forms_batch`, `get_part_edit_details`, `saveInvoice`, `saveConfirmationDetails` |
+| **`Contacts` / `Client` / `Tehnicians` / `Staffs`** | Customer, technician, staff, and toolkit directory | `SearchKeyword`, `RepeatingPanel`, `Button` (Add/Edit) | `getClientReport`, `getTechnicianReport`, `getStaffReport`, `get_toolkits` |
+| **`Booking`** | Workshop appointment scheduling & reminders | `SearchKeyword`, `DatePicker`, `DataGrid` (`RowTemplate24`) | `getBookingDetails`, `saveBookingDetails`, `updateAppointmentSent` |
+| **`ProgressTracker` / `ProgressTrackerMobileView`** | Real-time vehicle repair milestone display & instant artifact modals | Step progress indicator, 3-column RAM search, 8-item LRU cache | `get_tracker_search_index`, `search_tracker_jobcards`, `get_progress_tracker_data(..., include_modals=True)`, `get_progress_tracker_modals_batch` |
+| **`Inventory` / `Revision` / `Settings` / `Report`** | Stock & pricing management, quote/invoice revisions, RBAC settings, analytics reports | Cached subform tabs (`_subforms`) with `reset_view()` on leave | `getLocationAndSupplier`, `get_part_edit_details`, `get_settings_bootstrap`, `get_reports_bootstrap` |
 
 ---
 

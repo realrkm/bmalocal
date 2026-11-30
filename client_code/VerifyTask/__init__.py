@@ -11,22 +11,37 @@ import base64
 import datetime
 from .. import ModGetData
 
-class VerifyTask(VerifyTaskTemplate):
-    def __init__(self, valueID, **properties):
-        self.init_components(**properties)
-        anvil.js.call('replaceBanner')
-        self.cmbJobCardID.items = ModGetData.getJobCardRef(valueID)
-        # Select the first item if available
-        if self.cmbJobCardID.items:
-            self.cmbJobCardID.selected_value = self.cmbJobCardID.items[0][1]
-            self.load_existing_verify_checklist(self.cmbJobCardID.selected_value['ID'])
+_UNSET = object()
 
-    def load_existing_verify_checklist(self, jobCardID):
+
+class VerifyTask(VerifyTaskTemplate):
+    def __init__(self, valueID, init_data=None, from_workflow=False, **properties):
+        self.init_components(**properties)
+        self._saved = False
+        self._from_workflow = bool(from_workflow)
+
+        bundle = init_data
+        if bundle is None:
+            bundle = anvil.server.call_s("get_workflow_form_bootstrap", int(valueID), "VERIFY TASK") or {}
+
+        ref_items = bundle.get("job_ref_items") or []
+        self.cmbJobCardID.items = ref_items
+        if ref_items:
+            self.cmbJobCardID.selected_value = ref_items[0][1]
+            self.load_existing_verify_checklist(
+                self.cmbJobCardID.selected_value["ID"],
+                preloaded_data=bundle.get("checklist"),
+            )
+
+    def load_existing_verify_checklist(self, jobCardID, preloaded_data=_UNSET):
         """Populate VerifyTask controls if Final Quality & Handover data already exists."""
-        try:
-            data = anvil.server.call_s('getVerifyTaskChecklist', jobCardID)
-        except Exception:
-            data = None
+        if preloaded_data is _UNSET:
+            try:
+                data = anvil.server.call_s('getVerifyTaskChecklist', jobCardID)
+            except Exception:
+                data = None
+        else:
+            data = preloaded_data
         if not data or not isinstance(data, dict):
             return
 
@@ -269,12 +284,17 @@ class VerifyTask(VerifyTaskTemplate):
         Notification("Verification saved successfully", style="warning", timeout=3).show()
 
         # Close Form
+        self._saved = True
         self.btn_Close_click()
 
     def btn_Close_click(self, **event_args):
         """This method is called when the button is clicked"""
-        self.raise_event('x-close-alert', value=True)
-        get_open_form().btn_Workflow_click()
+        result = "updated" if getattr(self, "_saved", False) else False
+        self.raise_event("x-close-alert", value=result)
+        if not getattr(self, "_from_workflow", False) and getattr(self, "_saved", False):
+            open_form = get_open_form()
+            if open_form and hasattr(open_form, "btn_Workflow_click"):
+                open_form.btn_Workflow_click()
 
 
     def chk_final_change(self, **event_args):

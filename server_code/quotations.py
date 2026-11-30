@@ -1302,6 +1302,7 @@ def getQuotationConfirmationFeedback(JobCardID):
                     "Number": row[1],
                     "Quantity": row[2],
                     "Amount": f"{float(row[3]):,.2f}",
+                    "CarPartID": row[4],
                 }
                 for row in result
             ]

@@ -31,7 +31,10 @@ This skill governs all client-side Anvil UI components, form templates, user int
 
 1. **Component Initialization**:
    - Always call `self.init_components(**properties)` as the first line in `__init__`.
-   - Do **not** call `anvil.js.call('replaceBanner')` inside modal forms (`alert()` content) or reusable subcomponents (`SearchKeyword`); banner suppression is handled globally by CSS and top-level shell forms.
+   - Do **not** call `anvil.js.call('replaceBanner')` inside modal forms (`alert()` content) or reusable subcomponents (`SearchKeyword`); banner suppression is handled globally by CSS and top-level shell forms (`Launcher`, `Main`, `SelfService`).
+   - **Anvil `Users` Row Proxy & JS Bridge Rules**:
+     - Never call `dict(user)`, `user.get(...)`, or `hasattr(user, ...)` on an `anvil.users.get_user()` `LiveObjectProxy` row on the client — doing so triggers synchronous `anvil.tables.Row:__anvil_iter_page__` RPCs. Extract `user["email"]` and `user["role_id"]` directly into a plain dict.
+     - Never read/write double-underscore attributes (`anvil.js.window.__foo`) inside a Python `class` body, because Python mangles `__foo` to `_ClassName__foo`! Always use single-underscore names via `setattr(anvil.js.window, "_bmaSelfServiceBootstrap", ...)` and `getattr(anvil.js.window, "_bmaSelfServiceBootstrap", None)`.
 2. **Server Calls**:
    - **Never fire multiple sequential `anvil.server.call` / `call_s` round-trips inside `__init__` or `populateForm`**. Pass preloaded data into the form constructor or fetch a single bundled bootstrap dictionary.
    - Use `anvil.server.call_s()` with `with anvil.server.no_loading_indicator:` for silent background prefetches/revalidations where failure does not block the UI.
@@ -53,7 +56,7 @@ This skill governs all client-side Anvil UI components, form templates, user int
 
 ## 2A. Instant Form & Modal Loading Architecture (`< 16 ms` Target)
 
-Reference implementations: [ProgressTracker/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/ProgressTracker/__init__.py), [JobCardForm/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/JobCardForm/__init__.py), and [EditJobCard/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/EditJobCard/__init__.py).
+Reference implementations: [Launcher/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/Launcher/__init__.py), [Workflow/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/Workflow/__init__.py), [Workflow/ItemTemplate1/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/Workflow/ItemTemplate1/__init__.py), [ProgressTracker/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/ProgressTracker/__init__.py), [JobCardForm/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/JobCardForm/__init__.py), and [EditJobCard/\_\_init\_\_.py](file:///d:/BMAAutoAccessories/venv/Lib/site-packages/BMALocal/client_code/EditJobCard/__init__.py).
 
 Whenever building or optimizing forms, modals, or multi-tab hubs, eliminate **all** click-time RPCs, synchronous Skulpt component construction, cache-miss race windows, and GPU paint bottlenecks:
 
@@ -86,9 +89,11 @@ Whenever building or optimizing forms, modals, or multi-tab hubs, eliminate **al
    - Maintain a bounded LRU cache (e.g., last 8 entities) mapping `entity_id -> {tracker, modals, prewarmed}`, selectively evicted by `entity_id` on `window.bmaRealtime` events, so switching back to a recent item takes `0 ms` and `0 RPCs`.
    - When refreshing the **same** currently selected entity (via WebSocket event or fallback timer), **keep the existing `_modals_cache` and `_prewarmed_modals` active while the RPC is in flight** and swap atomically on completion — never wipe the cache upfront.
 
-5. **Lazy Subform Imports, Hub Instance Caching & Stale-Load Guards**:
-   - Cache top-level hub forms via `ModNavigation.prewarm_*` (`Contacts`, `Booking`, `Tracker`, `Revision`, `Inventory`, `Settings`, `Report`, cleared on logout/permission change via `ModNavigation.clear_cached_forms()`) and cache child subform instances in `self._subforms` inside multi-tab/selector hubs (`Contacts`, `Report`, `InventoryReport`, `TechnicianJobCardDetails`, `Settings`, `Revision`).
-   - Import subforms lazily inside button/dropdown handlers rather than at module top-level, and back `SearchKeyword` / dropdown reference lists with `ModGetData` (`ModCache` + realtime invalidation).
+5. **Lazy Subform Imports, Hub Instance Caching, Workflow Batch Prefetch & Clean View Reset (`reset_view()`)**:
+   - Cache top-level hub forms via `ModNavigation.prewarm_*` (`Contacts`, `Booking`, `Workflow`, `Tracker`, `Revision`, `Inventory`, `Settings`, `Report`, cleared on logout/permission change via `ModNavigation.clear_cached_forms()`) and cache child subform instances in `self._subforms` inside multi-tab/selector hubs (`Contacts`, `Report`, `InventoryReport`, `TechnicianJobCardDetails`, `Settings`, `Revision`, `Inventory`).
+   - **Repeater Card Modal Prefetching (`Workflow` + `ItemTemplate1`)**: For card grids where each card opens a stage-specific modal (`TechnicianDefectsAndRequestedParts`, `Quote` / `DuplicateEntries`, `ConfirmQuote`, `InServiceForm`, `VerifyTask`, `Invoice`), batch-prefetch visible card bundles in the background (`get_workflow_forms_batch`), pre-construct the exact modal on button `pointerenter`/`mousedown`/`touchstart` (`init_data=bundle`), never rebuild the parent `Workflow` form *before* opening `alert()`, and refresh in place via `workflow_form.refresh_after_modal(job_id)` only when `x-close-alert` returns `"updated"`.
+   - **Clean Default-View Reset on Navigation (`reset_view()`)**: Because hub and subform instances are cached in RAM for `< 16 ms` navigation, **every cached hub and subform MUST implement `reset_view()`** (invoked on `form_hide` and when `Main.load_component` swaps views). `reset_view()` clears transient UI state (unsaved text inputs, dropdown selections, visible search results, and active sub-tab back to `self._first_visible`) **without** clearing in-memory data caches (`ModCache`, `_bundle_cache`, `_entity_lru`) or destroying `self._subforms`. Inside multi-tab hub `_activate_subform`, call `HubClass._reset_subform(self, prev_key)` so both real instances and `SimpleNamespace` test fakes work cleanly.
+   - Import subforms lazily inside button/dropdown handlers rather than at module top-level, and back `SearchKeyword` / dropdown reference lists with `ModGetData` (`ModCache` + realtime invalidation) and `get_part_edit_details` speculative part warming on `Quote`, `ConfirmQuote`, `Invoice`, and `InterimQuotation`.
    - Guard rapid tab/report switching with a monotonic sequence counter (`self._load_seq += 1`) so slow views never overwrite newer user selections.
 
 6. **Modal CSS, GPU Compositing & Asset Preloading**:

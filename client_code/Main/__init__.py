@@ -197,8 +197,15 @@ class Main(MainTemplate):
             except Exception:
                 pass
 
+        def _warm_workflow(_evt=None):
+            try:
+                ModNavigation.prewarm_Workflow(self.permissions)
+            except Exception:
+                pass
+
         _bind_btn("btn_Contact", _warm_contact)
         _bind_btn("btn_Booking", _warm_booking)
+        _bind_btn("btn_Workflow", _warm_workflow)
         _bind_btn("btn_Tracker", _warm_tracker)
         _bind_btn("btn_Revision", _warm_revision)
         _bind_btn("btn_Inventory", _warm_inventory)

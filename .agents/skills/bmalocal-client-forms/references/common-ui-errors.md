@@ -59,3 +59,27 @@ This reference catalogs recurring client-side UI bugs, symptoms, root causes, an
   - Speculatively warm **JSON data only** for `result[0]`, and pre-warm modal component instances **only for the 1 currently selected entity** in `16 ms` frame-paced `setTimeout` slices (`_prewarm_seq`) **plus** `pointerenter`/`mousedown`/`touchstart` hover listeners on trigger buttons, backed by an 8-item LRU cache.
   - Swap modal-to-modal views **in-place** (`self.clear(); self.add_component(next_form, full_width_row=True)`) and only invalidate caches when `x-close-alert` returns `"updated"`.
   - Keep `.modal-content .anvil-role-glass-panel { backdrop-filter: none !important; }`, `.modal.fade { transition: none !important; }`, and `contain: layout style;` on `.modal-dialog` / `.modal-content`.
+
+---
+
+## 6. Hidden Anvil `Users` Row Proxy RPCs & Python Double-Underscore JS Mangling
+
+- **Symptom**: `Launcher`, `Main`, or `SelfService` triggers unexpected `anvil.tables.Row:__anvil_iter_page__` round-trips during startup, or JS code (`selfservice.js`) cannot find `window.__bmaSelfServiceBootstrap` set from Python.
+- **Root Causes**:
+  1. Calling `dict(user)`, `user.get(...)`, or `hasattr(user, ...)` on an Anvil `LiveObjectProxy` row returned by `anvil.users.get_user()` forces Anvil to fetch and iterate row keys over RPC.
+  2. Writing `anvil.js.window.__bmaSelfServiceBootstrap = ...` inside `class SelfService` triggers Python private name mangling (`_SelfService__bmaSelfServiceBootstrap`).
+- **Fix Pattern**:
+  - Extract `user["email"]` and `user["role_id"]` directly into a plain Python `dict` (and return plain dicts from `get_user_session_context(role_id, include_bootstrap=True)`).
+  - Always use single-underscore JS globals via `setattr(anvil.js.window, "_bmaSelfServiceBootstrap", ...)` and `window._bmaSelfServiceBootstrap`.
+
+---
+
+## 7. Cached Forms Retaining Stale Views/Inputs or Rebuilding Parent Forms Before `alert()`
+
+- **Symptom**: Returning to a previously visited hub (`Contacts`, `Report`, `Workflow`, `ProgressTracker`, `Inventory`, `Revision`, `Settings`, `Booking`) shows the last viewed sub-tab or unsaved draft text; or clicking a `Workflow` card button visibly flashes/reloads `Workflow` before opening the modal (`Quote`, `ConfirmQuote`, `Invoice`, etc.).
+- **Root Causes**:
+  1. Reusing cached hub/subform instances in `ModNavigation` / `self._subforms` preserves live Anvil widget properties unless explicitly reset on leave.
+  2. Calling `get_open_form().btn_Workflow_click()` *before* `alert(content=...)` in `Workflow.ItemTemplate1` destroyed and recreated the active `Workflow` form prior to opening the modal, and calling it unconditionally in `btn_Close_click()` wiped active `Workflow` filters even when cancelling without saving.
+- **Fix Pattern**:
+  - Implement `reset_view()` on every cached hub and subform (called from `form_hide` and `Main.load_component`) to reset inputs, dropdowns, repeaters, and active sub-tab back to `_first_visible` while keeping RAM data caches (`ModCache`, `_bundle_cache`, `_entity_lru`) warm.
+  - Never rebuild the parent form before `alert()`; pass `init_data` from `_bundle_cache`, return `"updated"` from `x-close-alert` only when saved (`False` on cancel), and refresh cards in place via `workflow_form.refresh_after_modal(job_id)`.

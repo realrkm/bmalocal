@@ -11,39 +11,57 @@ from .. import ModGetData
 from datetime import date
 
 class ConfirmQuote(ConfirmQuoteTemplate):
-    def __init__(self, valueID, **properties):
+    def __init__(self, valueID, init_data=None, from_workflow=False, **properties):
         # Set Form properties and Data Bindings.
         self.init_components(**properties)
+        self._saved = False
+        self._from_workflow = bool(from_workflow)
+        self._part_details_cache = {}
 
-        # Any code you write here will run before the form opens.
-        anvil.js.call('replaceBanner')
-        
-        self.cmbJobCardRef.items =  ModGetData.getJobCardRef(valueID)
-        # Select the first item if available
-        if self.cmbJobCardRef.items:
-            self.cmbJobCardRef.selected_value = self.cmbJobCardRef.items[0][1]
-            # Manually call the change handler
-            self.cmbJobCardRef_change()
+        bundle = init_data
+        if bundle is None:
+            bundle = anvil.server.call_s("get_workflow_form_bootstrap", int(valueID), "CONFIRM QUOTE") or {}
+
+        ref_items = bundle.get("job_ref_items") or []
+        self.cmbJobCardRef.items = ref_items
+        if ref_items:
+            self.cmbJobCardRef.selected_value = ref_items[0][1]
+        self.txtClientInstructions.text = bundle.get("instructions") or ""
+        self.txtTechNotes.text = bundle.get("tech_notes") or ""
+        self.txtDefectsList.text = bundle.get("defects") or ""
+        self.txtPricedDefectsList.text = bundle.get("priced_defects") or ""
+        self.txtRequestedParts.text = bundle.get("requested_parts") or ""
+        self.repeating_panel_assigned_parts.items = list(bundle.get("assigned_parts") or [])
+        self.txtQuoteConfirmationFeedback.focus()
+
+    def _speculative_warm_part(self, part_id):
+        if not part_id or part_id in self._part_details_cache:
+            return
+        try:
+            with anvil.server.no_loading_indicator:
+                self._part_details_cache[part_id] = anvil.server.call_s("get_part_edit_details", part_id)
+        except Exception:
+            pass
 
     def refresh(self, **event_args):
         self.set_event_handler("x-refresh", self.refresh)
-        
+
     def cmbJobCardRef_change(self, **event_args):
         """This method is called when an item is selected"""
-        self.txtClientInstructions.text = ModGetData.getJobCardInstructions(self.cmbJobCardRef.selected_value['ID'])
-        self.txtTechNotes.text= ModGetData.getJobCardTechNotes(self.cmbJobCardRef.selected_value['ID'])
-        self.txtDefectsList.text = ModGetData.getJobCardDefects(self.cmbJobCardRef.selected_value['ID'])
-        self.txtPricedDefectsList.text = ModGetData.getJobCardPricedDefects(self.cmbJobCardRef.selected_value['ID'])
-        self.txtRequestedParts.text = ModGetData.getRequestedParts(self.cmbJobCardRef.selected_value['ID'])
+        if not self.cmbJobCardRef.selected_value:
+            return
+        bundle = anvil.server.call_s(
+            "get_workflow_form_bootstrap",
+            int(self.cmbJobCardRef.selected_value["ID"]),
+            "CONFIRM QUOTE",
+        ) or {}
+        self.txtClientInstructions.text = bundle.get("instructions") or ""
+        self.txtTechNotes.text = bundle.get("tech_notes") or ""
+        self.txtDefectsList.text = bundle.get("defects") or ""
+        self.txtPricedDefectsList.text = bundle.get("priced_defects") or ""
+        self.txtRequestedParts.text = bundle.get("requested_parts") or ""
+        self.repeating_panel_assigned_parts.items = list(bundle.get("assigned_parts") or [])
         self.txtQuoteConfirmationFeedback.focus()
-
-        #If JobCardId exists in tbl_quotationpartsandservicesfeedback, then this is multiple confirmation taking place between client and internal user
-        result = anvil.server.call("getQuotationConfirmationFeedback", self.cmbJobCardRef.selected_value['ID'])
-        if result:
-            self.repeating_panel_assigned_parts.items = result
-        else:
-            self.repeating_panel_assigned_parts.items = anvil.server.call("populate_confirmation_from_quote", self.cmbJobCardRef.selected_value['ID'])
-
 
     def btn_Search_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
@@ -54,27 +72,43 @@ class ConfirmQuote(ConfirmQuoteTemplate):
             self.text_box_searchPartNo.focus()
             return
 
-        result = anvil.server.call('getCarPartNameAndNumber', search_value)
+        result = anvil.server.call("getCarPartNameAndNumber", search_value)
 
-        #Clear drop down 
+        # Clear drop down
         self.drop_down_selectPart.items = ""
 
         if result:
             self.drop_down_selectPart.items = result
+            first_part_id = result[0][1]
+            try:
+                anvil.js.window.setTimeout(lambda: self._speculative_warm_part(first_part_id), 0)
+            except Exception:
+                pass
         else:
             Notification("No records found for the entered part detail.", title="Not Found", style="danger", timeout=3).show()
 
-
     def drop_down_selectPart_change(self, **event_args):
         """This method is called when an item is selected"""
-        self.lbl_ID.text = self.drop_down_selectPart.selected_value
-        result2 =  anvil.server.call_s("getCarPartNumberWithID", self.lbl_ID.text)
-        self.lbl_PartNumber.text = result2[0]["PartNo"]
-        partname = anvil.server.call_s("getCarPartNamesWithId", self.drop_down_selectPart.selected_value)
-        self.lbl_PartName.text = partname[0]["Name"]
-        
-        price = ModGetData.getSellingPrice(self.lbl_ID.text)
-        self.txtSellingPrice.text = price
+        part_id = self.drop_down_selectPart.selected_value
+        self.lbl_ID.text = part_id
+        if not part_id:
+            return
+        details = self._part_details_cache.get(part_id)
+        if details is None:
+            details = anvil.server.call_s("get_part_edit_details", part_id)
+            if details:
+                self._part_details_cache[part_id] = details
+        if not details:
+            return
+        self.lbl_PartNumber.text = details["part_no"]
+        self.lbl_PartName.text = details["part_name"]
+        selling = details.get("selling_details")
+        if selling is None or selling.get("Amount") is None:
+            ModGetData.trackMissingPrice(part_id)
+            Notification("Sorry, please enter selling price to proceed.", title="Blank Field(s) Found", style="warning", timeout=3).show()
+            self.txtSellingPrice.text = None
+        else:
+            self.txtSellingPrice.text = selling["Amount"]
 
 
     def btn_AddParts_click(self, **event_args):
@@ -129,10 +163,10 @@ class ConfirmQuote(ConfirmQuoteTemplate):
             self.txtAmount.focus()
             return
 
-        #Populate data grid with assigned parts
+        # Populate data grid with assigned parts
         new_service = {
             "Name": self.txtServices.text,
-            "Amount": f"{self.txtAmount.text:,.2f}"
+            "Amount": f"{float(self.txtAmount.text):,.2f}"
         }
 
         # Append to the repeating panel's items
@@ -223,6 +257,7 @@ class ConfirmQuote(ConfirmQuoteTemplate):
         self.downloadQuotationPdf(jobCardID)
 
         # Close Form
+        self._saved = True
         self.btn_Close_click()
         self.refresh()
 
@@ -239,10 +274,14 @@ class ConfirmQuote(ConfirmQuoteTemplate):
             anvil.server.call("deleteFile", jobCardID, docType)
         except Exception:
             pass
-        
+
     def btn_Close_click(self, **event_args):
         """This method is called when the button is clicked"""
-        self.raise_event('x-close-alert', value = True)
-        get_open_form().btn_Workflow_click()
+        result = "updated" if getattr(self, "_saved", False) else False
+        self.raise_event("x-close-alert", value=result)
+        if not getattr(self, "_from_workflow", False) and getattr(self, "_saved", False):
+            open_form = get_open_form()
+            if open_form and hasattr(open_form, "btn_Workflow_click"):
+                open_form.btn_Workflow_click()
 
     

@@ -19,6 +19,8 @@ _settings_instance = None
 _settings_perms_snapshot = None
 _report_instance = None
 _report_perms_snapshot = None
+_workflow_instance = None
+_workflow_perms_snapshot = None
 
 
 def clear_cached_forms():
@@ -29,6 +31,7 @@ def clear_cached_forms():
     global _inventory_instance, _inventory_perms_snapshot
     global _settings_instance, _settings_perms_snapshot
     global _report_instance, _report_perms_snapshot
+    global _workflow_instance, _workflow_perms_snapshot
     _contacts_instance = None
     _contacts_perms_snapshot = None
     _booking_instance = None
@@ -42,6 +45,8 @@ def clear_cached_forms():
     _settings_perms_snapshot = None
     _report_instance = None
     _report_perms_snapshot = None
+    _workflow_instance = None
+    _workflow_perms_snapshot = None
 
 
 def prewarm_Booking():
@@ -132,11 +137,22 @@ def go_Booking():
     booking_form = prewarm_Booking()
     form.load_component(booking_form)
     
-#Load Workflowt Form
-def go_Workflow(permissions):
+#Load Workflow Form
+def prewarm_Workflow(permissions):
+    global _workflow_instance, _workflow_perms_snapshot
+    wf_perms = (permissions or {}).get("WORKFLOW")
+    if _workflow_instance is not None and _workflow_perms_snapshot == wf_perms:
+        return _workflow_instance
     from ..Workflow import Workflow
+    _workflow_instance = Workflow(permissions)
+    _workflow_perms_snapshot = wf_perms
+    return _workflow_instance
+
+
+def go_Workflow(permissions):
     form = get_form()
-    form.load_component(Workflow(permissions))
+    wf_form = prewarm_Workflow(permissions)
+    form.load_component(wf_form)
 
 #Load Progress Tracker Form
 def prewarm_Tracker(is_mobile=None):

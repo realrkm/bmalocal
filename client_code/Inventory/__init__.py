@@ -159,7 +159,7 @@ class Inventory(InventoryTemplate):
             btn.background = "#000000"
             return
         if prev_key and prev_key != key:
-            self._reset_subform(prev_key)
+            Inventory._reset_subform(self, prev_key)
         self.highlight_active_button(label_text)
         btn.background = "#000000"
         inst = self._get_or_create_subform(key)

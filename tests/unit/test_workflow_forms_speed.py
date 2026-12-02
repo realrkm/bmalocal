@@ -444,6 +444,9 @@ def test_workflow_item_template_hover_prewarms_and_opens_modals_with_zero_click_
         bundle_42 = {"duplicate_count": 1, "duplicate_entries": [], "job_ref_items": [("JC-42", {"ID": 42, "JobCardRef": "JC-42"})]}
         bundle_43 = {"duplicate_count": 2, "duplicate_entries": [{"ID": 1}, {"ID": 2}], "job_ref_items": [("JC-43", {"ID": 43, "JobCardRef": "JC-43"})]}
         bundle_cache = {42: bundle_42, 43: bundle_43}
+        reset_counts_at_alert = []
+        workflow_form = SimpleNamespace(reset_view=MagicMock(), refresh_after_modal=MagicMock())
+        alert_mock.side_effect = lambda **_kw: (reset_counts_at_alert.append(workflow_form.reset_view.call_count), False)[1]
 
         row_item = {
             "left": {"id": 42, "make": "BMW X5", "jobcardref": "JC-42", "plate": "KDA 1", "chassis": "WBA1", "instruction": "Oil", "date": datetime.date(2026, 11, 30), "status": "Create Quote", "technician": "John"},
@@ -451,6 +454,7 @@ def test_workflow_item_template_hover_prewarms_and_opens_modals_with_zero_click_
             "right": None,
             "permissions": {"Create Quote": True},
             "bundle_cache": bundle_cache,
+            "workflow_form": workflow_form,
         }
         card_row = item_mod.ItemTemplate1(item=row_item)
 
@@ -462,13 +466,14 @@ def test_workflow_item_template_hover_prewarms_and_opens_modals_with_zero_click_
         quote_cls.reset_mock()
         dup_cls.reset_mock()
 
-        # Clicking BOTH buttons executes with ZERO server calls AND ZERO synchronous form constructions!
+        # Clicking BOTH buttons resets Workflow to clean column_panel_2 default BEFORE opening alert, with ZERO RPCs!
         card_row.button_details_click()
         card_row.button_details_1_click()
         assert server_call.call_count == 0
         assert server_call_s.call_count == 0
         assert quote_cls.call_count == 0
         assert dup_cls.call_count == 0
+        assert reset_counts_at_alert == [1, 2]
         assert alert_mock.call_count == 2
         assert alert_mock.call_args_list[0].kwargs["content"]._form == "Quote"
         assert alert_mock.call_args_list[1].kwargs["content"]._form == "DuplicateEntries"
@@ -580,7 +585,20 @@ def test_workflow_status_change_batches_prefetch_and_resets_cleanly_on_hide(monk
         assert server_call_s.call_args[0][0] == "get_workflow_forms_batch"
         assert set(wf._bundle_cache.keys()) == {42, 43}
 
-        # Navigating away (form_hide) resets UI cleanly while preserving RAM bundle cache
+        # refresh_after_modal resets column_panel_1 & vehicle_repeater to default column_panel_2 view without re-querying cards
+        mod_get_data.getTechnicianJobCards.reset_mock()
+        wf.txt_RegNo.text = "KDA"
+        wf.refresh_after_modal(42)
+        assert wf.cmbStatus.selected_value is None
+        assert wf.cmbRegNo.items == []
+        assert wf.txt_RegNo.text == ""
+        assert wf.vehicle_repeater.items == []
+        assert wf.vehicle_repeater.visible is False
+        assert mod_get_data.getTechnicianJobCards.call_count == 0
+        assert set(wf._bundle_cache.keys()) == {43}
+
+        # Navigating away (form_hide) also resets UI cleanly while preserving RAM bundle cache
+        wf.cmbStatus.selected_value = "Create Quote"
         wf.txt_RegNo.text = "KDA"
         wf.form_hide()
         assert wf.cmbStatus.selected_value is None
@@ -588,6 +606,6 @@ def test_workflow_status_change_batches_prefetch_and_resets_cleanly_on_hide(monk
         assert wf.txt_RegNo.text == ""
         assert wf.vehicle_repeater.items == []
         assert wf.vehicle_repeater.visible is False
-        assert set(wf._bundle_cache.keys()) == {42, 43}
+        assert set(wf._bundle_cache.keys()) == {43}
     finally:
         sys.modules.pop("client_code.Workflow", None)

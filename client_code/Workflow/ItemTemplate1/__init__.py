@@ -160,16 +160,20 @@ class ItemTemplate1(ItemTemplate1Template):
 
             kind, modal_instance = prewarmed
             jid = int(record_id)
+            if self._workflow_form is not None and hasattr(self._workflow_form, "reset_view"):
+                self._workflow_form.reset_view()
+
             if kind == "DUPLICATE":
                 alert(content=modal_instance, dismissible=False, large=True)
                 self._bundle_cache.pop(jid, None)
-                try:
-                    anvil.js.window.setTimeout(
-                        lambda: self._prewarm_card_modal(prefix, jid, action_text),
-                        0,
-                    )
-                except Exception:
-                    pass
+                if self._workflow_form is None:
+                    try:
+                        anvil.js.window.setTimeout(
+                            lambda: self._prewarm_card_modal(prefix, jid, action_text),
+                            0,
+                        )
+                    except Exception:
+                        pass
             else:
                 res = alert(content=modal_instance, buttons=[], dismissible=False, large=True)
                 if res == "updated":
@@ -177,8 +181,8 @@ class ItemTemplate1(ItemTemplate1Template):
                         self._workflow_form.refresh_after_modal(jid)
                     else:
                         self._bundle_cache.pop(jid, None)
-                else:
-                    # User closed without saving; re-stage a clean prewarmed form asynchronously
+                elif self._workflow_form is None:
+                    # Standalone card row closed without saving; re-stage a clean prewarmed form asynchronously
                     try:
                         anvil.js.window.setTimeout(
                             lambda: self._prewarm_card_modal(prefix, jid, action_text),

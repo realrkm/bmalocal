@@ -32,7 +32,7 @@ class StockTake(StockTakeTemplate):
             pass
 
     def _prewarm_tip_modal(self):
-        if self._tip_shown or self._prewarmed_tip is not None:
+        if self._prewarmed_tip is not None:
             return
         try:
             from ..StockTakingTip import StockTakingTip
@@ -50,6 +50,10 @@ class StockTake(StockTakeTemplate):
             from ..StockTakingTip import StockTakingTip
             tip = StockTakingTip()
         alert(content=tip, buttons=[], dismissible=False, large=True)
+        try:
+            window.setTimeout(self._prewarm_tip_modal, 15)
+        except Exception:
+            pass
 
     def form_show(self, **event_args):
         """Attach scanner callback and show StockTakingTip once StockTake is mounted."""
@@ -64,13 +68,27 @@ class StockTake(StockTakeTemplate):
                 self._open_tip_if_needed()
 
     def reset_view(self):
-        """Clear scanned stocktake draft rows and input field on leave."""
+        """Clear scanned stocktake draft rows, input field, and tip-shown state."""
         self.txt_BarcodePartNo.text = ""
         self.repeating_panel_1.items = []
+        self._tip_shown = False
         try:
             self._reset_file_uploader()
         except Exception:
             pass
+        if self._prewarmed_tip is None:
+            try:
+                window.setTimeout(self._prewarm_tip_modal, 15)
+            except Exception:
+                pass
+
+    def reopen_tip(self):
+        """Reset StockTake view and immediately display StockTakingTip when btn_StockTaking is clicked."""
+        self.reset_view()
+        try:
+            window.setTimeout(self._open_tip_if_needed, 0)
+        except Exception:
+            self._open_tip_if_needed()
 
     def form_hide(self, **event_args):
         """Clean up when form closes"""

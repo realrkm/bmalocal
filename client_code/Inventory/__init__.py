@@ -199,5 +199,21 @@ class Inventory(InventoryTemplate):
         self._activate_subform("AddMoreStock", self.btn_AddMoreStock, "ADD MORE STOCK", full_width=True)
 
     def btn_StockTaking_click(self, **event_args):
-        """Mount cached/pre-warmed StockTake in milliseconds."""
+        """Mount cached/pre-warmed StockTake and always display StockTakingTip first."""
+        was_already_active = (
+            getattr(self, "_active_key", None) == "StockTaking"
+            and len(self.card_2.get_components()) > 0
+        )
+        if not was_already_active:
+            inst = (getattr(self, "_subforms", None) or {}).get("StockTaking")
+            if inst is not None:
+                try:
+                    inst._tip_shown = False
+                except Exception:
+                    pass
         self._activate_subform("StockTaking", self.btn_StockTaking, "STOCK TAKING", full_width=True)
+        if was_already_active:
+            inst = (getattr(self, "_subforms", None) or {}).get("StockTaking")
+            reopen_fn = getattr(inst, "reopen_tip", None)
+            if callable(reopen_fn):
+                reopen_fn()

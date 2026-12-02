@@ -89,17 +89,8 @@ class Workflow(WorkflowTemplate):
     def refresh_after_modal(self, job_id=None):
         if job_id is not None:
             self.invalidate_job_bundle(job_id)
+        self.reset_view()
         self.load_dashboard_data()
-        if self.cmbStatus.selected_value and self.vehicle_repeater.visible:
-            try:
-                with anvil.server.no_loading_indicator:
-                    self.populateCards(
-                        self.cmbStatus.selected_value,
-                        self.cmbRegNo.selected_value,
-                        sync_reg_dropdown=(self.cmbRegNo.selected_value is None),
-                    )
-            except Exception as e:
-                print(f"Workflow modal card refresh skipped: {e}")
 
     def _on_jobcard_event(self, evt=None):
         entity_id = evt.get("entity_id") if isinstance(evt, dict) else None

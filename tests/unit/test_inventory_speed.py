@@ -24,7 +24,8 @@ def test_inventory_caches_and_prewarms_all_three_subforms_for_instant_switching(
 
     anp_cls = MagicMock(side_effect=lambda: SimpleNamespace(name="anp"))
     ams_cls = MagicMock(side_effect=lambda: SimpleNamespace(name="ams"))
-    st_cls = MagicMock(side_effect=lambda: SimpleNamespace(name="st"))
+    st_reopen = MagicMock()
+    st_cls = MagicMock(side_effect=lambda: SimpleNamespace(name="st", reopen_tip=st_reopen, reset_view=MagicMock()))
 
     anvil = _module("anvil", Button=FakeButton)
     anvil.__path__ = []
@@ -129,6 +130,12 @@ def test_inventory_caches_and_prewarms_all_three_subforms_for_instant_switching(
         assert mounted[-1].name == "st"
         assert b_st.background == "#000000"
         assert b_ams.background == "#0056D6"
+        assert st_reopen.call_count == 0
+
+        # Clicking btn_StockTaking again while already on StockTaking resets and re-displays StockTakingTip!
+        cls.btn_StockTaking_click(form)
+        assert st_reopen.call_count == 1
+
         cls.btn_AddNewParts_click(form)
         assert mounted[-1].name == "anp"
 
@@ -196,18 +203,27 @@ def test_stocktake_prewarm_is_side_effect_free_and_shows_tip_only_on_show(monkey
         assert win.display_result is None
         assert tip_cls.call_count == 1
 
-        # Showing StockTake attaches scanner callback and opens the pre-warmed tip once
+        # Showing StockTake attaches scanner callback and opens the pre-warmed tip
         cls.form_show(inst)
         while timeouts:
             timeouts.pop(0)()
         assert win.display_result is not None
         assert alert_mock.call_count == 1
-        assert tip_cls.call_count == 1  # Reused pre-warmed tip!
+        assert tip_cls.call_count == 2  # 1st tip shown + 2nd tip pre-warmed in background!
 
-        # Re-showing StockTake on subsequent tab switches does not re-nag with tip
+        # Leaving StockTake (form_hide / reset_view) and returning via btn_StockTaking shows StockTakingTip first again!
+        inst.file_loader_import = SimpleNamespace(clear=MagicMock())
+        cls.form_hide(inst)
         cls.form_show(inst)
         while timeouts:
             timeouts.pop(0)()
-        assert alert_mock.call_count == 1
+        assert alert_mock.call_count == 2
+        assert tip_cls.call_count == 3  # Reused 2nd pre-warmed tip + pre-warmed 3rd!
+
+        # Calling reopen_tip while already mounted also resets and displays StockTakingTip immediately
+        cls.reopen_tip(inst)
+        while timeouts:
+            timeouts.pop(0)()
+        assert alert_mock.call_count == 3
     finally:
         sys.modules.pop(target, None)

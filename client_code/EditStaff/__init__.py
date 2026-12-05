@@ -1,4 +1,5 @@
 from ._anvil_designer import EditStaffTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -20,9 +21,13 @@ class EditStaff(EditStaffTemplate):
 
     def btn_Search_click(self, **event_args):
         """Return staff records to drop down component."""
+        search_sequence = SearchRequest.begin_search(self, "staff", self.drop_down_selectName)
         valueName = self.txt_StaffName.text
         if valueName:
-            self.drop_down_selectName.items = anvil.server.call("getStaffByName", valueName)
+            results = anvil.server.call("getStaffByName", valueName)
+            if not SearchRequest.is_latest_search(self, "staff", search_sequence):
+                return
+            self.drop_down_selectName.items = results
         else:
             Notification("Sorry, please enter staff name to procced", title="Blank Field(s) Found", style="warning", timeout=3).show()
             return

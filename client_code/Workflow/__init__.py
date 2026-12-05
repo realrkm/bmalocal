@@ -1,4 +1,5 @@
 from ._anvil_designer import WorkflowTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -269,10 +270,14 @@ class Workflow(WorkflowTemplate):
         
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "registration", self.cmbRegNo)
         regNo = self.txt_RegNo.text
         if not regNo:
             Notification("Sorry, please enter RegNo to proceed", title="Blank Field Found", style="warning", timeout=3).show()
             self.txt_RegNo.focus()
             return
-        self.cmbRegNo.items = anvil.server.call("getRegNoUsingStatus", None, regNo)
+        results = anvil.server.call("getRegNoUsingStatus", None, regNo)
+        if not SearchRequest.is_latest_search(self, "registration", search_sequence):
+            return
+        self.cmbRegNo.items = results
         

@@ -1,4 +1,5 @@
 from ._anvil_designer import EditClientTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -17,8 +18,12 @@ class EditClient(EditClientTemplate):
 
     def btn_Search_click(self, **event_args):
         """Search clients by name or phone."""
+        search_sequence = SearchRequest.begin_search(self, "client", self.drop_down_selectClient)
         if self.txt_clientname.text:
-            self.drop_down_selectClient.items = anvil.server.call('getClientNameAndPhoneNumber', self.txt_clientname.text)
+            results = anvil.server.call('getClientNameAndPhoneNumber', self.txt_clientname.text)
+            if not SearchRequest.is_latest_search(self, "client", search_sequence):
+                return
+            self.drop_down_selectClient.items = results
         else:
             Notification("Sorry, please enter client name to proceed", title="Blank Field(s) Found", style="warning", timeout=3).show()
             return

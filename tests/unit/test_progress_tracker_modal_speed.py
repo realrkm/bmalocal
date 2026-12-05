@@ -1106,5 +1106,24 @@ def test_progress_tracker_search_and_dropdown_change_execute_with_zero_blocking_
             tracker_mod.PaymentForm,
         ):
             assert modal_cls.call_count == 0
+
+        # A late response from an earlier search must not replace the newer search results.
+        mod_get_data.peekTrackerSearchIndexCached = lambda: None
+        old_payload = {"items": [("old match", 1)], "index": [], "top_bundle": None}
+        new_payload = {"items": [("new match", 2)], "index": [], "top_bundle": None}
+
+        def _search_call(function_name, search_value):
+            assert function_name == "search_tracker_jobcards"
+            if search_value == "old":
+                assert form.drop_down_JobCardRefDetails.items == []
+                form.txtJobCardRef.text = "new"
+                form.btn_SearchCustomer_click()
+                return old_payload
+            return new_payload
+
+        server_call.side_effect = _search_call
+        form.txtJobCardRef.text = "old"
+        form.btn_SearchCustomer_click()
+        assert form.drop_down_JobCardRefDetails.items == [("new match", 2)]
     finally:
         sys.modules.pop(target, None)

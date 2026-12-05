@@ -1,4 +1,5 @@
 from ._anvil_designer import MapBarCodePartNoTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -29,6 +30,7 @@ class MapBarCodePartNo(MapBarCodePartNoTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
+        search_sequence = SearchRequest.begin_search(self, "part", self.drop_down_selectPart)
         search_value = self.text_box_searchPartNo.text.strip()
 
         if not search_value:
@@ -37,6 +39,8 @@ class MapBarCodePartNo(MapBarCodePartNoTemplate):
             return
 
         result = anvil.server.call('getCarPartNameAndNumber', search_value)
+        if not SearchRequest.is_latest_search(self, "part", search_sequence):
+            return
 
         #Clear drop down 
         self.drop_down_selectPart.items = ""

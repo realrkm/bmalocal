@@ -1,4 +1,5 @@
 from ._anvil_designer import AssignedJobCardsTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -97,6 +98,7 @@ class AssignedJobCards(AssignedJobCardsTemplate):
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
         self.btn_Search.enabled = False   # disable button while searching
+        search_sequence = SearchRequest.begin_search(self, "assigned_jobs", self.repeating_panel_1)
         try:
             startDate = self.date_picker_start.date
             endDate = self.date_picker_end.date
@@ -126,6 +128,9 @@ class AssignedJobCards(AssignedJobCardsTemplate):
                 jobs = anvil.server.call("get_assigned_jobs", startDate, endDate, technicianID)
             else:
                 jobs = []
+
+            if not SearchRequest.is_latest_search(self, "assigned_jobs", search_sequence):
+                return
     
             # 5. Handle empty results
             if not jobs:

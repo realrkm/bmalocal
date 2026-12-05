@@ -1,4 +1,5 @@
 from ._anvil_designer import EditTechnicianTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -26,9 +27,13 @@ class EditTechnician(EditTechnicianTemplate):
 
     def btn_Search_click(self, **event_args):
         """Return technician records to drop down component."""
+        search_sequence = SearchRequest.begin_search(self, "technician", self.drop_down_selectName)
         valueName = self.txt_technicianName.text
         if valueName:
-            self.drop_down_selectName.items = anvil.server.call('getTechnicianNameAndID', valueName)
+            results = anvil.server.call('getTechnicianNameAndID', valueName)
+            if not SearchRequest.is_latest_search(self, "technician", search_sequence):
+                return
+            self.drop_down_selectName.items = results
         else:
             Notification("Sorry, please enter technician name to proceed", title="Blank Field(s) Found", style="warning", timeout=3).show()
             return

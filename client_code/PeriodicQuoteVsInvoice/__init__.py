@@ -1,4 +1,5 @@
 from ._anvil_designer import PeriodicQuoteVsInvoiceTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -89,6 +90,7 @@ class PeriodicQuoteVsInvoice(PeriodicQuoteVsInvoiceTemplate):
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
         self.btn_Search.enabled = False   # disable button while searching
+        search_sequence = SearchRequest.begin_search(self, "quote_invoice_totals", self.repeating_panel_1)
         try:
             startDate = self.date_picker_start.date
             endDate = self.date_picker_end.date
@@ -118,6 +120,9 @@ class PeriodicQuoteVsInvoice(PeriodicQuoteVsInvoiceTemplate):
                 jobs = anvil.server.call("get_jobcard_quote_invoice_totals", jobCardRef,  startDate, endDate)
             else:
                 jobs = []
+
+            if not SearchRequest.is_latest_search(self, "quote_invoice_totals", search_sequence):
+                return
 
             # 5. Handle empty results
             if not jobs:

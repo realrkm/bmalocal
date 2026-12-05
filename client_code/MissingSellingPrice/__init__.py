@@ -1,4 +1,5 @@
 from ._anvil_designer import MissingSellingPriceTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -20,6 +21,7 @@ class MissingSellingPrice(MissingSellingPriceTemplate):
         
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "parts", self.repeating_panel_1)
         search_text = self.text_box_search.text.strip()
 
         if not search_text:
@@ -29,6 +31,8 @@ class MissingSellingPrice(MissingSellingPriceTemplate):
 
         result = anvil.server.call(
             "missing_selling_prices", search_text)
+        if not SearchRequest.is_latest_search(self, "parts", search_sequence):
+            return
 
         if result:
             # Clear drop down

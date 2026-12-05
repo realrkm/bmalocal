@@ -1,4 +1,5 @@
 from ._anvil_designer import ViewImportOrderReportTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -18,6 +19,7 @@ class ViewImportOrderReport(ViewImportOrderReportTemplate):
 
     def btn_SearchClient_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "client", self.drop_down_selectDetails)
         searchTerm = self.text_box_searchPartNo.text
 
         if not searchTerm:
@@ -26,6 +28,8 @@ class ViewImportOrderReport(ViewImportOrderReportTemplate):
             return
         else:
             result = anvil.server.call("search_client_import_orders", searchTerm)
+            if not SearchRequest.is_latest_search(self, "client", search_sequence):
+                return
 
         if not result:
             Notification("Sorry, no record was found matching the search term", style="warning", timeout=3).show()

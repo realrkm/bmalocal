@@ -1,4 +1,5 @@
 from ._anvil_designer import StockBalanceTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -76,6 +77,7 @@ class StockBalance(StockBalanceTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "parts", self.repeating_panel_1)
         search_text = self.text_box_search.text.strip()
 
         if not search_text:
@@ -87,6 +89,8 @@ class StockBalance(StockBalanceTemplate):
             return
 
         result = anvil.server.call("get_car_parts_summary", search_text)
+        if not SearchRequest.is_latest_search(self, "parts", search_sequence):
+            return
 
         if result:
             self.repeating_panel_1.items = ""

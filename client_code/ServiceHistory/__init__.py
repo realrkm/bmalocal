@@ -1,4 +1,5 @@
 from ._anvil_designer import ServiceHistoryTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -133,8 +134,11 @@ class ServiceHistory(ServiceHistoryTemplate):
         reg_no = (self.txt_VehicleReg.text or "").strip()
         if not reg_no or not self.repeating_panel_1.items:
             return
+        search_sequence = SearchRequest.begin_search(self, "service_history", self.repeating_panel_1)
         with anvil.server.no_loading_indicator:
             response = anvil.server.call("get_vehicle_service_history", reg_no)
+            if not SearchRequest.is_latest_search(self, "service_history", search_sequence):
+                return
             records = response.get("records", []) if isinstance(response, dict) else []
             if records:
                 self.repeating_panel_1.items = format_service_history_rows(records)
@@ -142,8 +146,8 @@ class ServiceHistory(ServiceHistoryTemplate):
     def btn_SearchJobcard_click(self, **event_args):
         """Search exact vehicle registration and populate data_grid_1."""
         reg_no = (self.txt_VehicleReg.text or "").strip()
+        search_sequence = SearchRequest.begin_search(self, "service_history", self.repeating_panel_1)
         if not reg_no:
-            self.repeating_panel_1.items = []
             Notification(
                 "Please enter an exact vehicle registration number.",
                 title="Blank Field",
@@ -155,6 +159,8 @@ class ServiceHistory(ServiceHistoryTemplate):
         self.btn_Search.enabled = False
         try:
             response = anvil.server.call("get_vehicle_service_history", reg_no)
+            if not SearchRequest.is_latest_search(self, "service_history", search_sequence):
+                return
             records = response.get("records", []) if isinstance(response, dict) else []
             display_reg = (
                 response.get("reg_no") if isinstance(response, dict) and response.get("reg_no") else reg_no.upper()

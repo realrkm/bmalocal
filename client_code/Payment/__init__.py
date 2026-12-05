@@ -1,4 +1,5 @@
 from ._anvil_designer import PaymentTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -24,6 +25,7 @@ class Payment(PaymentTemplate):
                    
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "date_summary")
         if self.start_date.date is None:
             Notification("Enter start date to proceed", title="Blank Field Found", style="warning", timeout=3).show()
             self.start_date.focus()
@@ -46,6 +48,8 @@ class Payment(PaymentTemplate):
             end = self.end_date.date
                 
             summary = anvil.server.call('get_invoice_totals_and_counts_by_date', start, end)
+            if not SearchRequest.is_latest_search(self, "date_summary", search_sequence):
+                return
                 
             self.button_Paid.text = f"Fully Paid: {summary['Paid']['count']} invoice(s), Total {summary['Paid']['total']:,.2f} KSHS"
             self.button_Pending.text = f"Pending: {summary['Pending']['count']} invoice(s), Total {summary['Pending']['total']:,.2f} KSHS"
@@ -86,6 +90,7 @@ class Payment(PaymentTemplate):
    
     def btn_SearchJobcard_click(self, **event_args):
         """Search job cards and populate the DropDown."""
+        search_sequence = SearchRequest.begin_search(self, "jobcard", self.drop_down_JobCardRefDetails)
         jobcard_ref = self.txt_JobCardRef.text
 
         if not jobcard_ref or not jobcard_ref.strip():
@@ -100,6 +105,8 @@ class Payment(PaymentTemplate):
             'getJobcardEitherInQuotesOrPendingInvoices',
             jobcard_ref.strip()
         )
+        if not SearchRequest.is_latest_search(self, "jobcard", search_sequence):
+            return
 
         # Check whether the server returned any records
         if not result:

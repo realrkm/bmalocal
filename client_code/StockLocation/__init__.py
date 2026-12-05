@@ -1,4 +1,5 @@
 from ._anvil_designer import StockLocationTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -75,6 +76,7 @@ class StockLocation(StockLocationTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "parts", self.repeating_panel_1)
         search_text = self.text_box_search.text.strip()
 
         if not search_text:
@@ -84,6 +86,8 @@ class StockLocation(StockLocationTemplate):
 
         result = anvil.server.call(
             "search_car_parts_location", search_text)
+        if not SearchRequest.is_latest_search(self, "parts", search_sequence):
+            return
 
         if result:
             # Clear drop down

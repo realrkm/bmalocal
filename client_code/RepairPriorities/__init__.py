@@ -1,4 +1,5 @@
 from ._anvil_designer import RepairPrioritiesTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -39,6 +40,7 @@ class RepairPriorities(RepairPrioritiesTemplate):
 
     def btnSearch_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "registration", self.drop_down_select)
         search_text = self.txt_SearchRegNo.text.strip()
 
         if not search_text:
@@ -47,6 +49,8 @@ class RepairPriorities(RepairPrioritiesTemplate):
             return
 
         result = anvil.server.call('getCarRegNo', search_text=self.txt_SearchRegNo.text)
+        if not SearchRequest.is_latest_search(self, "registration", search_sequence):
+            return
 
         if result:
             self.drop_down_select.items = ""
@@ -74,6 +78,7 @@ class RepairPriorities(RepairPrioritiesTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "part", self.drop_down_selectPart)
         search_value = self.text_box_searchPartNo.text.strip()
 
         if not search_value:
@@ -82,6 +87,8 @@ class RepairPriorities(RepairPrioritiesTemplate):
             return
 
         result = anvil.server.call('getCarPartNameAndNumber', search_value)
+        if not SearchRequest.is_latest_search(self, "part", search_sequence):
+            return
 
         self.drop_down_selectPart.items = ""
 

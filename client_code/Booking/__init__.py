@@ -1,4 +1,5 @@
 from ._anvil_designer import BookingTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -110,6 +111,7 @@ class Booking(BookingTemplate):
 
     def btn_SearchCustomer_click(self, **event_args):
         """Search customers (from RAM cache when warm) and speculatively warm result[0] vehicle regs."""
+        search_sequence = SearchRequest.begin_search(self, "client", self.drop_down_selectCustomer)
         valueCustomer = self.txt_ClientName.text
         if not valueCustomer or not valueCustomer.strip():
             Notification("Enter Customer's name to proceed", title="Blank Field Found", style="warning", timeout=3).show()
@@ -126,6 +128,8 @@ class Booking(BookingTemplate):
             ]
         else:
             result = anvil.server.call("getClientFullnameFromSearchWord", term)
+            if not SearchRequest.is_latest_search(self, "client", search_sequence):
+                return
 
         if result:
             self.drop_down_selectCustomer.items = result

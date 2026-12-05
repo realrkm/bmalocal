@@ -1,4 +1,5 @@
 from ._anvil_designer import DownloadSignedJobCardTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -19,8 +20,11 @@ class DownloadSignedJobCard(DownloadSignedJobCardTemplate):
         
     def btn_SearchRegNo_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "jobcard", self.cmbJobCardID)
         jobCardRef = self.txt_JobcardRef.text
         items = anvil.server.call("getCheckedInJobcards", jobCardRef)
+        if not SearchRequest.is_latest_search(self, "jobcard", search_sequence):
+            return
         self.cmbJobCardID.items = items
 
 

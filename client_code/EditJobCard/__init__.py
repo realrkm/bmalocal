@@ -1,4 +1,5 @@
 from ._anvil_designer import EditJobCardTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -134,8 +135,11 @@ class EditJobCard(EditJobCardTemplate):
         
     def btn_Search_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
+        search_sequence = SearchRequest.begin_search(self, "jobcard_ref", self.drop_down_1)
         t=self.text_box_1.text
         results = anvil.server.call("getJobCardRefEditDetails")
+        if not SearchRequest.is_latest_search(self, "jobcard_ref", search_sequence):
+            return
         
         filtered_items = [item for item in results if t in item[0].lower()]  # item[0] is JobCardRef
         self.drop_down_1.items = filtered_items
@@ -171,12 +175,15 @@ class EditJobCard(EditJobCardTemplate):
 
     def btn_SearchCustomer_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "customer", self.drop_down_selectCustomer)
         valueCustomer = self.txt_ClientName.text
         if valueCustomer is None:
             Notification("Enter Customer's name to proceed", title="Blank Field Found", style="warning", timeout=3).show()
             return
         else:
             result = anvil.server.call("getClientFullnameFromSearchWord", valueCustomer)
+            if not SearchRequest.is_latest_search(self, "customer", search_sequence):
+                return
             self.drop_down_selectCustomer.items = result
             
 

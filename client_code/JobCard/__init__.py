@@ -1,4 +1,5 @@
 from ._anvil_designer import JobCardTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -150,12 +151,16 @@ class JobCard(JobCardTemplate):
 
     def btn_SearchRegNo_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "registration", self.drop_down_selectRegNo)
         valueReg = self.txt_RegNo.text
         if valueReg is None:
             Notification("Enter RegNo to proceed", title="Blank Field Found", style="warning", timeout=3).show()
             return
         else:
-            self.drop_down_selectRegNo.items = anvil.server.call("getCarRegistrationWithPartlyDetails", valueReg)
+            results = anvil.server.call("getCarRegistrationWithPartlyDetails", valueReg)
+            if not SearchRequest.is_latest_search(self, "registration", search_sequence):
+                return
+            self.drop_down_selectRegNo.items = results
 
     def drop_down_selectRegNo_change(self, **event_args):
         """This method is called when an item is selected"""
@@ -189,12 +194,15 @@ class JobCard(JobCardTemplate):
 
     def btn_SearchCustomer_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "customer", self.drop_down_selectCustomer)
         valueCustomer = self.txt_ClientName.text
         if valueCustomer is None:
             Notification("Enter Customer's name to proceed", title="Blank Field Found", style="warning", timeout=3).show()
             return
         else:
             result = anvil.server.call("getClientFullnameFromSearchWord", valueCustomer)
+            if not SearchRequest.is_latest_search(self, "customer", search_sequence):
+                return
             self.drop_down_selectCustomer.items = result
             
 

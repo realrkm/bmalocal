@@ -1,4 +1,5 @@
 from ._anvil_designer import CarDetailsReportTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -77,6 +78,7 @@ class CarDetailsReport(CarDetailsReportTemplate):
         
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "car_details", self.car_repeater)
         search_term = self.txt_Search.text.strip()
         part_name=self.txt_PartName.text.strip()
 
@@ -88,6 +90,9 @@ class CarDetailsReport(CarDetailsReportTemplate):
             cardetails = anvil.server.call('get_car_details', search_term)
         else:
             cardetails = anvil.server.call("get_car_details_and_parts", search_term, part_name)
+
+        if not SearchRequest.is_latest_search(self, "car_details", search_sequence):
+            return
                        
         
         if cardetails:

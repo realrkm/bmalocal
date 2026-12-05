@@ -1,4 +1,5 @@
 from ._anvil_designer import CarPartsUsedTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -64,9 +65,12 @@ class CarPartsUsed(CarPartsUsedTemplate):
         
     def btn_SearchCustomer_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
+        search_sequence = SearchRequest.begin_search(self, "jobcard", self.drop_down_JobCardRefDetails)
         if self.txtJobCardRef.text:
             search_value = self.txtJobCardRef.text.strip()
             result = anvil.server.call("getJobCardDetailsWithNameSearch", search_value)
+            if not SearchRequest.is_latest_search(self, "jobcard", search_sequence):
+                return
             # Clear drop down
             self.drop_down_JobCardRefDetails.items = ""
 
@@ -87,8 +91,11 @@ class CarPartsUsed(CarPartsUsedTemplate):
 
     def btn_SearchPart_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "part", self.repeating_panel_1)
         if self.txtSearchPart.text:
             result = anvil.server.call('get_job_card_from_car_parts_used', self.txtSearchPart.text.strip())
+            if not SearchRequest.is_latest_search(self, "part", search_sequence):
+                return
             self.repeating_panel_1.items = result
            
         else:

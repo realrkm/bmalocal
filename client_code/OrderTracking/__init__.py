@@ -1,4 +1,5 @@
 from ._anvil_designer import OrderTrackingTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -19,6 +20,7 @@ class OrderTracking(OrderTrackingTemplate):
         
     def btn_SearchClient_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "client", self.drop_down_selectrole)
         search_term = self.txt_ClientDetails.text.strip()
         
         # 1. No filters selected
@@ -27,6 +29,8 @@ class OrderTracking(OrderTrackingTemplate):
             return
         else:
             clientdetails = anvil.server.call('getClientNameAndPhoneNumber', search_term)
+            if not SearchRequest.is_latest_search(self, "client", search_sequence):
+                return
         
         if clientdetails:
             self.drop_down_selectrole.items = clientdetails
@@ -35,6 +39,7 @@ class OrderTracking(OrderTrackingTemplate):
 
     def btn_SearchParts_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
+        search_sequence = SearchRequest.begin_search(self, "part", self.drop_down_selectPart)
         search_value = self.text_box_searchPartNo.text.strip()
 
         if not search_value:
@@ -43,6 +48,8 @@ class OrderTracking(OrderTrackingTemplate):
             return
 
         result = anvil.server.call('getCarPartNameAndNumber', search_value)
+        if not SearchRequest.is_latest_search(self, "part", search_sequence):
+            return
 
         #Clear drop down 
         self.drop_down_selectPart.items = ""

@@ -30,6 +30,7 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
         self._job_bundles_lru = {}
         self._inflight_bundle_jobs = set()
         self._prewarm_seq = 0
+        self._search_seq = 0
         self._preload_modal_assets()
         self._attach_hover_prewarm()
         if hasattr(self.txtJobCardRef, "set_event_handler"):
@@ -440,7 +441,10 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
 
     def btn_SearchCustomer_click(self, **event_args):
         """Search JobCardRef or client Fullname in <2ms from ModCache, warming result[0] data speculatively."""
+        self._search_seq += 1
+        search_seq = self._search_seq
         self.txtJobCardRef.text = (self.txtJobCardRef.text or "").strip()
+        self.drop_down_JobCardRefDetails.items = []
         if not self.txtJobCardRef.text:
             alert(
                 "Please enter job card ref to proceed.",
@@ -470,6 +474,9 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
 
         with anvil.server.no_loading_indicator:
             payload = anvil.server.call("search_tracker_jobcards", search_value)
+
+        if search_seq != self._search_seq or search_value != (self.txtJobCardRef.text or "").strip():
+            return
 
         if isinstance(payload, dict):
             raw_items = payload.get("items") or []

@@ -1,4 +1,5 @@
 from ._anvil_designer import InterimQuotationTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -74,6 +75,7 @@ class InterimQuotation(InterimQuotationTemplate):
 
     def btn_SearchCustomer_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
+        search_sequence = SearchRequest.begin_search(self, "client", self.drop_down_CustomerDetails)
         search_value = self.txtCustomerName.text.strip()
 
         if not search_value:
@@ -82,6 +84,8 @@ class InterimQuotation(InterimQuotationTemplate):
             return
 
         result = anvil.server.call('getClientNameAndPhoneNumber', search_value)
+        if not SearchRequest.is_latest_search(self, "client", search_sequence):
+            return
 
         if result:
             self.drop_down_CustomerDetails.items = ""
@@ -126,6 +130,7 @@ class InterimQuotation(InterimQuotationTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
+        search_sequence = SearchRequest.begin_search(self, "part", self.drop_down_selectPart)
         search_value = self.text_box_searchPartNo.text.strip()
 
         if not search_value:
@@ -134,6 +139,8 @@ class InterimQuotation(InterimQuotationTemplate):
             return
 
         result = anvil.server.call('getCarPartNameAndNumber', search_value)
+        if not SearchRequest.is_latest_search(self, "part", search_sequence):
+            return
 
         self.drop_down_selectPart.items = ""
 

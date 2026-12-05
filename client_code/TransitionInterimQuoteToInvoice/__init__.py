@@ -1,4 +1,5 @@
 from ._anvil_designer import TransitionInterimQuoteToInvoiceTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -16,9 +17,12 @@ class TransitionInterimQuoteToInvoice(TransitionInterimQuoteToInvoiceTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the text in this text box is edited"""
+        search_sequence = SearchRequest.begin_search(self, "jobcard", self.drop_down_JobCardRefDetails)
         if self.txtJobCardRef.text:
             search_value = self.txtJobCardRef.text.strip()
             result = anvil.server.call("getInterimQuote", search_value)
+            if not SearchRequest.is_latest_search(self, "jobcard", search_sequence):
+                return
             # Clear drop down
             self.drop_down_JobCardRefDetails.items = ""
 

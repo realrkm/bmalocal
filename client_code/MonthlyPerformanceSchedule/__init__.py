@@ -1,4 +1,5 @@
 from ._anvil_designer import MonthlyPerformanceScheduleTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -64,6 +65,7 @@ class MonthlyPerformanceSchedule(MonthlyPerformanceScheduleTemplate):
 
     def searchInvoices(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "jobcard_refs", self.drop_down_1)
         startDate = self.date_picker_start.date
         endDate = self.date_picker_end.date
 
@@ -79,7 +81,10 @@ class MonthlyPerformanceSchedule(MonthlyPerformanceScheduleTemplate):
             Notification("Sorry, start date cannot be greater than end date", title="Mismatch Dates", style="warning", timeout=3).show()
             return
         else:
-            self.drop_down_1.items = anvil.server.call("getMonthlyJobcardRef", startDate, endDate)
+            results = anvil.server.call("getMonthlyJobcardRef", startDate, endDate)
+            if not SearchRequest.is_latest_search(self, "jobcard_refs", search_sequence):
+                return
+            self.drop_down_1.items = results
 
     def drop_down_1_change(self, **event_args):
         """This method is called when an item is selected"""

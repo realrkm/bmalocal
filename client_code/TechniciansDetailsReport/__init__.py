@@ -1,4 +1,5 @@
 from ._anvil_designer import TechniciansDetailsReportTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -69,6 +70,7 @@ class TechniciansDetailsReport(TechniciansDetailsReportTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "technicians", self.client_repeater)
         search_term = self.txt_Search.text.strip()
 
         if not search_term:
@@ -77,6 +79,8 @@ class TechniciansDetailsReport(TechniciansDetailsReportTemplate):
             return
 
         cardetails = anvil.server.call("getTechnicianReport", search_term)
+        if not SearchRequest.is_latest_search(self, "technicians", search_sequence):
+            return
 
         if cardetails:
             self.client_repeater.items = cardetails

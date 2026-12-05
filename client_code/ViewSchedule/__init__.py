@@ -1,4 +1,5 @@
 from ._anvil_designer import ViewScheduleTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.server
 import anvil.users
@@ -17,6 +18,7 @@ class ViewSchedule(ViewScheduleTemplate):
 
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
+        search_sequence = SearchRequest.begin_search(self, "schedule", self.repeating_panel_1)
         startDate = self.date_picker_start.date
         endDate = self.date_picker_end.date
        
@@ -30,7 +32,10 @@ class ViewSchedule(ViewScheduleTemplate):
             Notification("Sorry, start date cannot be greater than end date", title="Mismatch Dates", style="warning", timeout=3).show()
             return
         else:
-            self.repeating_panel_1.items = anvil.server.call("get_monthly_schedule_pivot", startDate, endDate)
+            results = anvil.server.call("get_monthly_schedule_pivot", startDate, endDate)
+            if not SearchRequest.is_latest_search(self, "schedule", search_sequence):
+                return
+            self.repeating_panel_1.items = results
 
     def btn_Close_click(self, **event_args):
         """This method is called when the button is clicked"""

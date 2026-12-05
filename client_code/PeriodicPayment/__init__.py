@@ -1,4 +1,5 @@
 from ._anvil_designer import PeriodicPaymentTemplate
+from .. import SearchRequest
 from anvil import *
 import anvil.tables as tables
 import anvil.tables.query as q
@@ -85,6 +86,7 @@ class PeriodicPayment(PeriodicPaymentTemplate):
     def btn_Search_click(self, **event_args):
         """This method is called when the button is clicked"""
         self.btn_Search.enabled = False   # disable button while searching
+        search_sequence = SearchRequest.begin_search(self, "payments", self.repeating_panel_1)
         try:
             startDate = self.date_picker_start.date
             endDate = self.date_picker_end.date
@@ -114,6 +116,9 @@ class PeriodicPayment(PeriodicPaymentTemplate):
                 jobs = anvil.server.call("get_client_payment_summary", search_term,  startDate, endDate)
             else:
                 jobs = []
+
+            if not SearchRequest.is_latest_search(self, "payments", search_sequence):
+                return
 
             # 5. Handle empty results
             if not jobs:

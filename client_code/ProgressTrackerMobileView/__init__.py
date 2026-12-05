@@ -522,7 +522,7 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
                     pass
             return
 
-        with anvil.server.loading_indicator:
+        with anvil.server.no_loading_indicator:
             payload = anvil.server.call("search_tracker_jobcards", search_value)
 
         if search_seq != self._search_seq or search_value != (self.txtJobCardRef.text or "").strip():

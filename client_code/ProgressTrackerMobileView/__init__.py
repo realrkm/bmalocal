@@ -31,6 +31,9 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
         self._inflight_bundle_jobs = set()
         self._prewarm_seq = 0
         self._search_seq = 0
+        self._refresh_seq = 0
+        self._bundle_revision = 0
+        self._selected_client_id = None
         self._preload_modal_assets()
         self._attach_hover_prewarm()
         if hasattr(self.txtJobCardRef, "set_event_handler"):
@@ -124,6 +127,7 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
             pass
 
     def _evict_lru_job(self, job_id=None):
+        self._bundle_revision = getattr(self, "_bundle_revision", 0) + 1
         lru = getattr(self, "_job_bundles_lru", None)
         if not lru:
             return
@@ -313,20 +317,59 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
             self.timer_update.enabled = True
 
     def _on_realtime_event(self, evt=None):
-        entity_id = evt.get("entity_id") if isinstance(evt, dict) else None
-        inv_fn = getattr(ModGetData, "invalidateTrackerSearchIndex", None)
-        if callable(inv_fn):
-            inv_fn()
-        self._evict_lru_job(entity_id)
-        try:
-            anvil.js.window.setTimeout(lambda: self._warm_search_index_async(force_refresh=True), 50)
-        except Exception:
-            pass
+        event = evt if isinstance(evt, dict) else {}
+        entity_id = event.get("entity_id")
+        topic = event.get("topic")
+        action = event.get("action")
+        if topic in (None, "jobcards", "contacts"):
+            inv_fn = getattr(ModGetData, "invalidateTrackerSearchIndex", None)
+            if callable(inv_fn):
+                inv_fn()
+            try:
+                anvil.js.window.setTimeout(lambda: self._warm_search_index_async(force_refresh=True), 50)
+            except Exception:
+                pass
         selected_id = self.drop_down_JobCardRefDetails.selected_value
         if not selected_id:
             return
-        if entity_id is None or str(entity_id) == str(selected_id):
-            self.refresh_selected_job_card(force_server=True)
+
+        reference_names_changed = topic == "contacts" and action in (
+            "staff_created",
+            "staff_updated",
+            "technician_created",
+            "technician_updated",
+        )
+        selected_client_id = getattr(self, "_selected_client_id", None)
+        if selected_client_id is None:
+            cached = getattr(self, "_job_bundles_lru", {}).get(selected_id)
+            tracker = cached.get("tracker", {}) if cached else {}
+            job_card = tracker.get("job_card", {}) if isinstance(tracker, dict) else {}
+            selected_client_id = job_card.get("ClientDetails")
+
+        if topic == "contacts":
+            relevant = (
+                entity_id is None
+                or reference_names_changed
+                or (
+                    selected_client_id is not None
+                    and str(entity_id) == str(selected_client_id)
+                )
+            )
+        elif topic == "inventory":
+            relevant = action in ("part_added", "part_updated")
+        else:
+            relevant = entity_id is None or str(entity_id) == str(selected_id)
+
+        if not relevant:
+            return
+
+        if entity_id is None or reference_names_changed or topic == "inventory":
+            self._evict_lru_job(None)
+        elif topic == "contacts":
+            self._evict_lru_job(selected_id)
+        else:
+            self._evict_lru_job(entity_id)
+        self.refresh_selected_job_card(force_server=True)
 
     def _cleanup_realtime_and_timer(self):
         self.timer_update.interval = 0
@@ -346,6 +389,8 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
     def reset_view(self):
         """Reset UI inputs, labels, and status highlight on leave while keeping _job_bundles_lru warm."""
         self._prewarm_seq = getattr(self, "_prewarm_seq", 0) + 1
+        self._refresh_seq = getattr(self, "_refresh_seq", 0) + 1
+        self._selected_client_id = None
         self._modals_cache = {}
         self._modals_cache_job_id = None
         self._prewarmed_modals = {}
@@ -379,8 +424,8 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
             if rt:
                 self._rt_tokens = [
                     rt.subscribe("jobcards", self._on_realtime_event),
-                    rt.subscribe("payments", self._on_realtime_event),
                     rt.subscribe("contacts", self._on_realtime_event),
+                    rt.subscribe("inventory", self._on_realtime_event),
                 ]
                 def _on_conn(status):
                     self._sync_timer_with_ws()
@@ -409,6 +454,7 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
         """Speculatively fetch tracker + modals DATA ONLY for result[0] (single-flight guarded, 0 form DOM builds)."""
         if not job_id:
             return
+        bundle_revision = getattr(self, "_bundle_revision", 0)
         lru = getattr(self, "_job_bundles_lru", None) or {}
         if job_id in lru:
             return
@@ -421,7 +467,11 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
         try:
             with anvil.server.no_loading_indicator:
                 result = anvil.server.call_s("get_progress_tracker_data", job_id, True)
-            if isinstance(result, dict) and result.get("modals") is not None:
+            if (
+                bundle_revision == self._bundle_revision
+                and isinstance(result, dict)
+                and result.get("modals") is not None
+            ):
                 prewarmed = {}
                 self._store_lru_job(job_id, result, result["modals"], prewarmed)
                 if self.drop_down_JobCardRefDetails.selected_value == job_id and self._modals_cache_job_id != job_id:
@@ -508,6 +558,7 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
     def _apply_tracker_ui(self, result):
         job_card = result["job_card"]
         client = result["client"]
+        self._selected_client_id = job_card.get("ClientDetails")
 
         self.label_MakeAndModel.text = job_card["MakeAndModel"]
         self.label_Mileage.text = job_card["Mileage"]
@@ -535,6 +586,8 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
         if not job_id:
             self._invalidate_modals_cache()
             return
+        self._refresh_seq = getattr(self, "_refresh_seq", 0) + 1
+        refresh_seq = self._refresh_seq
 
         lru = getattr(self, "_job_bundles_lru", None)
         if not force_server and lru and job_id in lru:
@@ -559,6 +612,17 @@ class ProgressTrackerMobileView(ProgressTrackerMobileViewTemplate):
             )
 
             if not result:
+                if (
+                    refresh_seq == self._refresh_seq
+                    and str(self.drop_down_JobCardRefDetails.selected_value) == str(job_id)
+                ):
+                    self.reset_view()
+                return
+
+            if (
+                refresh_seq != self._refresh_seq
+                or str(self.drop_down_JobCardRefDetails.selected_value) != str(job_id)
+            ):
                 return
 
             effective_status = self._apply_tracker_ui(result)

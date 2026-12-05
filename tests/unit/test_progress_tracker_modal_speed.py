@@ -316,6 +316,222 @@ def test_progress_tracker_mobile_reenables_buttons_when_data_missing(monkeypatch
         sys.modules.pop("client_code.ProgressTrackerMobileView", None)
 
 
+@pytest.mark.parametrize(
+    "module_name,template_name,topic,action,event_id,should_refresh",
+    [
+        ("ProgressTracker", "ProgressTrackerTemplate", "contacts", "client_updated", 10, True),
+        ("ProgressTrackerMobileView", "ProgressTrackerMobileViewTemplate", "contacts", "client_updated", 99, False),
+        ("ProgressTracker", "ProgressTrackerTemplate", "contacts", "staff_updated", 99, True),
+        ("ProgressTrackerMobileView", "ProgressTrackerMobileViewTemplate", "jobcards", "updated", 42, True),
+        ("ProgressTracker", "ProgressTrackerTemplate", "inventory", "part_updated", 900, True),
+        ("ProgressTrackerMobileView", "ProgressTrackerMobileViewTemplate", "inventory", "stock_added", 900, False),
+    ],
+)
+def test_tracker_refreshes_for_relevant_realtime_events(
+    monkeypatch, module_name, template_name, topic, action, event_id, should_refresh
+):
+    mod, _server_call, _server_call_s, _alert_mock = _load_tracker_module(
+        monkeypatch, module_name, template_name
+    )
+    try:
+        cls = mod.__dict__[module_name]
+        form = SimpleNamespace(
+            drop_down_JobCardRefDetails=SimpleNamespace(selected_value=42),
+            _job_bundles_lru={},
+            refresh_selected_job_card=MagicMock(),
+            _warm_search_index_async=MagicMock(),
+            label_MakeAndModel=SimpleNamespace(text=""),
+            label_Mileage=SimpleNamespace(text=""),
+            label_RegNo=SimpleNamespace(text=""),
+            label_date_received=SimpleNamespace(text=""),
+            label_Owner=SimpleNamespace(text=""),
+            label_Phone=SimpleNamespace(text=""),
+            populatePaymentDetails=MagicMock(),
+            set_progress_state=MagicMock(),
+        )
+        form._evict_lru_job = lambda job_id=None: cls._evict_lru_job(form, job_id)
+        cls._apply_tracker_ui(
+            form,
+            {
+                "job_card": {
+                    "ClientDetails": 10,
+                    "MakeAndModel": "BMW X5",
+                    "Mileage": "50000",
+                    "RegNo": "KDA 123A",
+                    "ReceivedDate": "2026-12-05",
+                    "Status": "In Service",
+                },
+                "client": {"Fullname": "Jane Doe", "Phone": "0712345678"},
+                "invoice_status": None,
+                "invoice_total": 0,
+                "previous_payment": 0,
+                "cancelled_reason": "",
+            },
+        )
+
+        cls._on_realtime_event(
+            form,
+            {"topic": topic, "action": action, "entity_id": event_id},
+        )
+
+        if should_refresh:
+            form.refresh_selected_job_card.assert_called_once_with(force_server=True)
+        else:
+            form.refresh_selected_job_card.assert_not_called()
+    finally:
+        sys.modules.pop(f"client_code.{module_name}", None)
+
+
+@pytest.mark.parametrize(
+    "module_name,template_name",
+    [
+        ("ProgressTracker", "ProgressTrackerTemplate"),
+        ("ProgressTrackerMobileView", "ProgressTrackerMobileViewTemplate"),
+    ],
+)
+def test_tracker_subscribes_to_every_data_topic_used_by_its_bundle(
+    monkeypatch, module_name, template_name
+):
+    mod, _server_call, _server_call_s, _alert_mock = _load_tracker_module(
+        monkeypatch, module_name, template_name
+    )
+    try:
+        topics = []
+        realtime = SimpleNamespace(
+            subscribe=lambda topic, _callback: topics.append(topic) or topic,
+            isConnected=MagicMock(return_value=True),
+            onConnectionChange=MagicMock(return_value="connection"),
+        )
+        sys.modules["anvil"].js.window.bmaRealtime = realtime
+        cls = mod.__dict__[module_name]
+        form = SimpleNamespace(
+            _rt_tokens=[],
+            _rt_conn_token=None,
+            _cleanup_realtime_and_timer=MagicMock(),
+            _sync_timer_with_ws=MagicMock(),
+            _warm_search_index_async=MagicMock(),
+            _on_realtime_event=MagicMock(),
+            _evict_lru_job=MagicMock(),
+            refresh_selected_job_card=MagicMock(),
+        )
+
+        cls.form_show(form)
+
+        assert set(topics) == {
+            "jobcards",
+            "contacts",
+            "inventory",
+        }
+    finally:
+        sys.modules.pop(f"client_code.{module_name}", None)
+
+
+@pytest.mark.parametrize(
+    "module_name,template_name",
+    [
+        ("ProgressTracker", "ProgressTrackerTemplate"),
+        ("ProgressTrackerMobileView", "ProgressTrackerMobileViewTemplate"),
+    ],
+)
+def test_tracker_ignores_outdated_refresh_response(
+    monkeypatch, module_name, template_name
+):
+    mod, server_call, _server_call_s, _alert_mock = _load_tracker_module(
+        monkeypatch, module_name, template_name
+    )
+    try:
+        cls = mod.__dict__[module_name]
+
+        def payload(owner):
+            return {
+                "job_card": {
+                    "ID": 42,
+                    "ClientDetails": 10,
+                    "MakeAndModel": "BMW X5",
+                    "Mileage": "50000",
+                    "RegNo": "KDA 123A",
+                    "ReceivedDate": "2026-12-05",
+                    "Status": "In Service",
+                },
+                "client": {"Fullname": owner, "Phone": "0712345678"},
+                "invoice_status": None,
+                "invoice_total": 0,
+                "previous_payment": 0,
+                "cancelled_reason": "",
+                "modals": {},
+            }
+
+        form = SimpleNamespace(
+            drop_down_JobCardRefDetails=SimpleNamespace(selected_value=42),
+            _refresh_seq=0,
+            _modals_cache={},
+            _modals_cache_job_id=42,
+            _prewarmed_modals={},
+            _job_bundles_lru={},
+            label_MakeAndModel=SimpleNamespace(text=""),
+            label_Mileage=SimpleNamespace(text=""),
+            label_RegNo=SimpleNamespace(text=""),
+            label_date_received=SimpleNamespace(text=""),
+            label_Owner=SimpleNamespace(text=""),
+            label_Phone=SimpleNamespace(text=""),
+            populatePaymentDetails=MagicMock(),
+            set_progress_state=MagicMock(),
+            _schedule_prewarm_modals=MagicMock(),
+            _schedule_prefetch_modals=MagicMock(),
+        )
+        form._apply_tracker_ui = lambda result: cls._apply_tracker_ui(form, result)
+        form._store_lru_job = lambda *args: cls._store_lru_job(form, *args)
+        form._invalidate_modals_cache = lambda job_id=None: cls._invalidate_modals_cache(form, job_id)
+
+        def fetch_bundle(*_args):
+            if server_call.call_count == 1:
+                cls.refresh_selected_job_card(form, force_server=True)
+                return payload("Old response")
+            return payload("Latest response")
+
+        server_call.side_effect = fetch_bundle
+        cls.refresh_selected_job_card(form, force_server=True)
+
+        assert form.label_Owner.text == "Latest response"
+    finally:
+        sys.modules.pop(f"client_code.{module_name}", None)
+
+
+def test_tracker_data_mutations_publish_refresh_events():
+    cursor = MagicMock()
+
+    with patch.object(quotations, "_get_current_user"), \
+         patch.object(quotations, "db_cursor") as quote_db, \
+         patch.object(quotations, "publish_realtime_event") as quote_publish:
+        quote_db.return_value.__enter__.return_value = cursor
+        quotations.saveQuotationPartsAndServices("2026-12-05", 42, "Oil", "P1", 1, 10)
+        quote_publish.assert_called_once_with("jobcards", "quotation_updated", entity_id=42)
+
+    with patch.object(quotations, "_get_current_user"), \
+         patch.object(quotations, "db_cursor") as quote_db, \
+         patch.object(quotations, "publish_realtime_event") as quote_publish:
+        quote_db.return_value.__enter__.return_value = cursor
+        quotations.save_quotation_parts_and_services_batch(
+            "2026-12-05", 42, [{"name": "Oil", "number": "P1", "quantity": 1, "amount": 10}]
+        )
+        quote_publish.assert_called_once_with("jobcards", "quotation_updated", entity_id=42)
+
+    cursor.fetchone.return_value = (42,)
+    with patch.object(quotations, "_get_current_user"), \
+         patch.object(quotations, "db_cursor") as quote_db, \
+         patch.object(quotations, "publish_realtime_event") as quote_publish:
+        quote_db.return_value.__enter__.return_value = cursor
+        quotations.deleteDuplicateQuotationEntry(5)
+        quote_publish.assert_called_once_with("jobcards", "defects_updated", entity_id=42)
+
+    with patch.object(job_cards, "_get_current_user"), \
+         patch.object(job_cards, "db_cursor") as defects_db, \
+         patch.object(job_cards, "publish_realtime_event") as defects_publish:
+        defects_db.return_value.__enter__.return_value = cursor
+        job_cards.deleteDefects(42)
+        defects_publish.assert_called_once_with("jobcards", "defects_updated", entity_id=42)
+
+
 def _load_edit_jobcard_module(monkeypatch):
     server_call = MagicMock()
     server_call_s = MagicMock()

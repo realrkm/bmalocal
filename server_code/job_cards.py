@@ -1253,6 +1253,7 @@ def saveTecnicianDefectsAndRequestedParts(
         cursor.execute(
             query, (jobcardref, defects, priceddefects, requiredparts, staffID, signature_bytes)
         )
+    publish_realtime_event("jobcards", "defects_updated", entity_id=jobcardref)
 
         
 @anvil.server.callable()
@@ -1318,6 +1319,7 @@ def deleteDefects(JobCardID):
             WHERE JobCardRefID = %s
         """
         cursor.execute(query_delete, (JobCardID,))
+    publish_realtime_event("jobcards", "defects_updated", entity_id=JobCardID)
 
 @anvil.server.callable()
 def getRequestedParts(id):
@@ -1408,7 +1410,7 @@ def saveWorkDoneInJobCard(jobcardID, workDone):
 
         #New technician portal notification
         publish_technician_portal_notification(jobcardID, "Jobcard transitioned to Verify Task from Technician Portal")
-            
+    publish_realtime_event("jobcards", "work_done", entity_id=jobcardID)
 
 
 @anvil.server.callable()
@@ -1464,6 +1466,7 @@ def transitionCheckedInToCreateQuote():
                     jobs.Status = 'Checked In';
             """
         cursor.execute(query)
+    publish_realtime_event("jobcards", "status_updated")
 
 @anvil.server.callable()
 def updateBlankDefectsAndRequestedParts():
@@ -1481,6 +1484,7 @@ def updateBlankDefectsAndRequestedParts():
                 UPDATE tbl_techniciandefectsandrequestedparts SET RequestedParts="None" WHERE RequestedParts ="";
             """
         cursor.execute(query3)
+    publish_realtime_event("jobcards", "defects_updated")
 
 
 @anvil.server.callable()

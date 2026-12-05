@@ -57,11 +57,18 @@ def displayDuplicateQuotationEntries(valueID):
 def deleteDuplicateQuotationEntry(entryID):
     _get_current_user()
     with db_cursor() as cursor:
+        cursor.execute(
+            "SELECT JobCardRefID FROM tbl_techniciandefectsandrequestedparts WHERE ID = %s",
+            (entryID,),
+        )
+        row = cursor.fetchone()
         query = """
             DELETE FROM tbl_techniciandefectsandrequestedparts
             WHERE ID = %s
         """
         cursor.execute(query, (entryID,))
+    if row:
+        publish_realtime_event("jobcards", "defects_updated", entity_id=row[0])
 
 @anvil.server.callable()
 def getQuotationJobCardDetails():
@@ -91,6 +98,7 @@ def saveQuotationPartsAndServices(
             VALUES (%s,%s,%s,%s, %s, %s)
         """
         cursor.execute(query, (assignedDate, jobCardID, name, number, quantity, amount))
+    publish_realtime_event("jobcards", "quotation_updated", entity_id=jobCardID)
 
 
 @anvil.server.callable()
@@ -116,6 +124,7 @@ def save_quotation_parts_and_services_batch(assignedDate, jobCardID, items):
             for it in items
         ]
         cursor.executemany(query, data)
+    publish_realtime_event("jobcards", "quotation_updated", entity_id=jobCardID)
 
 
 def _safe_float_convert(value):
@@ -1200,7 +1209,8 @@ def saveFullQuotationPartsAndServicesFeedback(assignedDate, jobCardID, remarks, 
                 ),
             )
 
-        return {"status": "success", "feedback_id": feedback_id}
+    publish_realtime_event("jobcards", "quotation_feedback_updated", entity_id=jobCardID)
+    return {"status": "success", "feedback_id": feedback_id}
 
 @anvil.server.callable()
 def updateQuotationPartsAndServices(assignedDate, jobCardID, items):
@@ -1243,8 +1253,8 @@ def updateQuotationPartsAndServices(assignedDate, jobCardID, items):
                     feedback_id,
                 ),
             )
-
-        return {"status": "success", "feedback_id": feedback_id}
+    publish_realtime_event("jobcards", "quotation_feedback_updated", entity_id=jobCardID)
+    return {"status": "success", "feedback_id": feedback_id}
 
 @anvil.server.callable()
 def getClientQuotationFeedback(JobCardID):
@@ -1328,6 +1338,7 @@ def saveJobCardDetailsFromInterimQuotation(
     oldJobCardID,
 ):
     _get_current_user()
+    old_job_card_deleted = False
     with db_cursor() as cursor:
         # Check if old job card ref ends with IQ
         result = getJobCardRef(oldJobCardID)
@@ -1343,6 +1354,7 @@ def saveJobCardDetailsFromInterimQuotation(
                 cursor.execute(
                     "DELETE FROM tbl_jobcarddetails WHERE ID = %s", (oldJobCardID,)
                 )
+                old_job_card_deleted = True
 
         # Insert new job card details
         query = """
@@ -1374,6 +1386,8 @@ def saveJobCardDetailsFromInterimQuotation(
             ),
         )
         new_id = cursor.lastrowid
+    if old_job_card_deleted:
+        publish_realtime_event("jobcards", "deleted", entity_id=oldJobCardID)
     publish_realtime_event("jobcards", "interim_created", entity_id=new_id)
     return new_id
 
@@ -1394,6 +1408,7 @@ def saveInterimQuotationPartsAndServices(assignedDate, jobCardID, items):
             cursor.execute(
                 query, (assignedDate, jobCardID, name, number, quantity, amount)
             )
+    publish_realtime_event("jobcards", "quotation_updated", entity_id=jobCardID)
 
 
 @anvil.server.callable()

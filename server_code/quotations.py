@@ -752,6 +752,7 @@ def fillQuotationInvoiceData(
                 <ol class="notes-list">
                     <li>Thank you for choosing BMW CENTER LIMITED</li>
                     <li>Cheque Address to: BMW CENTER LIMITED</li>
+                    <li>Card payments attract an extra 2% on the total invoice.</li>
                 </ol>
             </div>
         """
